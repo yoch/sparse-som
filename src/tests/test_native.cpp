@@ -260,6 +260,71 @@ static void test_normalize()
     remove("test_norm2.txt");
 }
 
+
+/////////////////////////////// #27: data-based init ///////////////////////////////
+
+template<class SOM>
+static void test_init_from_data()
+{
+    write_file("test_init.txt",
+               "a 0:1 2:2\n"
+               "b 1:3\n"
+               "c 0:4 3:5\n"
+               "d 2:6\n");
+    dataset ds("test_init.txt");
+
+    // nunits == nrows: all 4 rows sampled distinctly, reproducible with seed
+    SOM a(2, 2, ds.ncols, som::RECT, 0, 123);
+    SOM b(2, 2, ds.ncols, som::RECT, 0, 123);
+    a.initFromData(ds);
+    b.initFromData(ds);
+    for (size_t k = 0; k < 4 * (size_t)ds.ncols; ++k)
+        CHECK(a._codebookptr()[k] == b._codebookptr()[k]);
+
+    // every row of ds appears exactly once in a's codebook
+    vector<int> matched(4, 0);
+    for (size_t u = 0; u < 4; ++u)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            const vector<double> v = dense_row(ds, r, ds.ncols);
+            if (sqdist(a._codebookptr() + u * ds.ncols, v) == 0.)
+                ++matched[r];
+        }
+    }
+    for (int r = 0; r < 4; ++r)
+        CHECK(matched[r] == 1);
+
+    // nunits > nrows: every row appears at least once and all units match some row
+    SOM big(2, 3, ds.ncols, som::RECT, 0, 99);
+    big.initFromData(ds);
+    vector<int> matched_big(4, 0);
+    for (size_t u = 0; u < 6; ++u)
+    {
+        bool found = false;
+        for (int r = 0; r < 4; ++r)
+        {
+            const vector<double> v = dense_row(ds, r, ds.ncols);
+            if (sqdist(big._codebookptr() + u * ds.ncols, v) == 0.)
+            {
+                ++matched_big[r];
+                found = true;
+            }
+        }
+        CHECK(found);
+    }
+    for (int r = 0; r < 4; ++r)
+        CHECK(matched_big[r] >= 1);
+
+    // empty dataset rejected
+    CSR empty;
+    string err;
+    try { a.initFromData(empty); } catch (const string& e) { err = e; }
+    CHECK(err.find("empty") != string::npos);
+
+    remove("test_init.txt");
+}
+
 int main()
 {
     test_codebook_io<som::Som>();
@@ -268,6 +333,8 @@ int main()
     test_seed<som::BSom>();
     test_parser();
     test_normalize();
+    test_init_from_data<som::Som>();
+    test_init_from_data<som::BSom>();
 
     if (failures)
     {

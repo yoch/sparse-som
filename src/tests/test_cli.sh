@@ -47,6 +47,15 @@ for cli in sparse-som sparse-bsom; do
     printf '100000 100000 100000\nabcd' | expect_error "incomplete codebook" "$B/$cli" -i in.txt -l /dev/stdin \
         || fails=$((fails+1))
     check expect_error "bad header" "$B/$cli" -i in.txt -l in.txt
+    # #27: reproducible -S seed and -I data-based init
+    "$B/$cli" -i in.txt -y 2 -x 1 -I -S 42 -o s1.bin >/dev/null 2>&1 \
+        || { echo "FAIL: $cli with -I -S 42"; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -y 2 -x 1 -I -S 42 -o s2.bin >/dev/null 2>&1 \
+        || { echo "FAIL: $cli repeat with -I -S 42"; fails=$((fails+1)); }
+    cmp -s s1.bin s2.bin \
+        || { echo "FAIL: $cli -I -S 42 not reproducible"; fails=$((fails+1)); }
+    check expect_error "invalid option -S" "$B/$cli" -i in.txt -y 2 -x 2 -S -1
+    check expect_error "cannot combine -l and -I" "$B/$cli" -i in.txt -l cb.bin -I
 done
 
 if [ $fails -ne 0 ]; then

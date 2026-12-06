@@ -178,6 +178,12 @@ void Som::init()
     }
 }
 
+
+void Som::initFromData(const CSR& data)
+{
+    init_codebook_from_data(data, codebook, m_height * m_width, m_dim, m_rng);
+}
+
 void Som::stabilize(size_t k)
 {
     const double coeff = w_coeff[k];

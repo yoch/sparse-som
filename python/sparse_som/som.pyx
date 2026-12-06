@@ -259,6 +259,7 @@ cdef extern from "lib/som.h" namespace "som":
 
     cdef cppclass _BSom "som::BSom":
         _BSom(size_t, size_t, size_t, topology, int, long long)
+        void initFromData(const CSR&) except +
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -272,6 +273,7 @@ cdef extern from "lib/som.h" namespace "som":
 
     cdef cppclass _Som "som::Som":
         _Som(size_t, size_t, size_t, topology, int, long long)
+        void initFromData(const CSR&) except +
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -314,7 +316,23 @@ cdef class BSom:
     def __dealloc__(self):
         del self.c_som
 
-    def train(self, data, size_t epochs=10, float r0=0, float rN=0.5, float std=0.3, cooling cool=cooling.LINEAR):
+    def init_from_data(self, data):
+        """\
+        Initialize the codebook by sampling observations from `data` using the
+        map's random generator (reproducible with `seed`).
+
+        When ``nrows * ncols <= data.shape[0]``, distinct rows are sampled
+        without replacement; otherwise all rows are used once and remaining
+        units are sampled with replacement.
+        """
+        W = _working_csr(data, self.c_som.getz())
+        if W.shape[0] == 0:
+            raise ValueError("cannot initialize codebook from an empty dataset")
+        cdef CSR m
+        _csr_view(&m, W)
+        self.c_som.initFromData(m)
+
+    def train(self, data, size_t epochs=10, float r0=0, float rN=0.5, float std=0.3, cooling cool=cooling.LINEAR, init=None):
         """\
         Train the network with data.
 
@@ -345,7 +363,13 @@ cdef class BSom:
             raise ValueError("std must be non-negative, got %r" % std)
         W = _working_csr(data, self.c_som.getz())
         cdef CSR m
+        if init is not None and init != 'sample':
+            raise ValueError("init must be None or 'sample', got %r" % (init,))
         _csr_view(&m, W)
+        if init == 'sample':
+            if W.shape[0] == 0:
+                raise ValueError("cannot initialize codebook from an empty dataset")
+            self.c_som.initFromData(m)
         self.c_som.train(m, epochs, r0, rN, std, cool)
 
     def _to_bmus(self, bmus):
@@ -538,7 +562,23 @@ cdef class Som:
     def __dealloc__(self):
         del self.c_som
 
-    def train(self, data, tmax=None, r0=None, a0=0.5, rN=0.5, aN=1.e-10, std=0.3, rcool=cooling.LINEAR, acool=cooling.LINEAR):
+    def init_from_data(self, data):
+        """\
+        Initialize the codebook by sampling observations from `data` using the
+        map's random generator (reproducible with `seed`).
+
+        When ``nrows * ncols <= data.shape[0]``, distinct rows are sampled
+        without replacement; otherwise all rows are used once and remaining
+        units are sampled with replacement.
+        """
+        W = _working_csr(data, self.c_som.getz())
+        if W.shape[0] == 0:
+            raise ValueError("cannot initialize codebook from an empty dataset")
+        cdef CSR m
+        _csr_view(&m, W)
+        self.c_som.initFromData(m)
+
+    def train(self, data, tmax=None, r0=None, a0=0.5, rN=0.5, aN=1.e-10, std=0.3, rcool=cooling.LINEAR, acool=cooling.LINEAR, init=None):
         """\
         Train the network with data.
 
@@ -579,7 +619,13 @@ cdef class Som:
         if tmax > 0 and W.shape[0] == 0:
             raise ValueError("cannot train on an empty dataset")
         cdef CSR m
+        if init is not None and init != 'sample':
+            raise ValueError("init must be None or 'sample', got %r" % (init,))
         _csr_view(&m, W)
+        if init == 'sample':
+            if W.shape[0] == 0:
+                raise ValueError("cannot initialize codebook from an empty dataset")
+            self.c_som.initFromData(m)
         # important: initialize X^2
         m.initSqSum()
         self.c_som.train(m, tmax, r0, a0, rN, aN, std, rcool, acool)

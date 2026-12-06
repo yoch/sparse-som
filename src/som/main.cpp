@@ -36,6 +36,8 @@ static void usage(const char* name)
         << "\t[ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)" << endl
         << "\t[ -h aCool ]     alpha cooling: 0=linear, 1=exponential (default 0)" << endl
         << "\t[ -s stdCf ]     sigma = radius * stdCf (default 0.3)" << endl
+        << "\t[ -I ]           initialize codebook by sampling input observations" << endl
+        << "\t[ -S seed ]      random seed (non-negative integer)" << endl
         << "\t[ -v ]           increase verbosity level (default 0, max 2)" << endl;
     exit(-1);
 }
@@ -48,13 +50,14 @@ static int run(int argc, char *argv[])
     som::cooling acool=som::LINEAR, rcool=som::LINEAR;
     string filename, codebookfile, classfile, loadfile;
     char outType=0, classType=0;
-    bool normalize = false, zerobased = true, load=false;
+    bool normalize = false, zerobased = true, load=false, sample_init=false;
+    long long seed = -1;
     int verbose=0;
     double wtime=0;
 
     // Pase command line arguments
     int opt;
-    while ((opt = getopt(argc, argv, "i:o:O:l:C:c:x:y:d:t:T:r:R:a:A:s:n:h:H:Nuv")) != -1)
+    while ((opt = getopt(argc, argv, "i:o:O:l:C:c:x:y:d:t:T:r:R:a:A:s:n:h:H:NuIS:v")) != -1)
     {
         switch (opt) {
         case 'i':   // infile
@@ -137,6 +140,15 @@ static int run(int argc, char *argv[])
         case 'N':
             normalize = true;
             break;
+        case 'I':
+            sample_init = true;
+            break;
+        case 'S': {
+            char* end = nullptr;
+            seed = strtoll(optarg, &end, 10);
+            REQUIRE(end != optarg && *end == '\0' && seed >= 0);
+            break;
+        }
         case 'v':   // verbose
             verbose++;
             break;
@@ -148,6 +160,11 @@ static int run(int argc, char *argv[])
     if ((x==-1 || y==-1) && !load)
     {
         usage(argv[0]);
+    }
+    if (load && sample_init)
+    {
+        cerr << "cannot combine -l and -I" << endl;
+        return -1;
     }
 
     if ((r0 != -1 && r0 <= rN) || (a0 <= aN))
@@ -213,8 +230,10 @@ static int run(int argc, char *argv[])
 
 
     som::Som som = load ?
-                som::Som(loadfile, neigh, verbose) :
-                som::Som(y, x, d == -1 ? dataSet.ncols : d, neigh, verbose);
+                som::Som(loadfile, neigh, verbose, seed) :
+                som::Som(y, x, d == -1 ? dataSet.ncols : d, neigh, verbose, seed);
+    if (sample_init)
+        som.initFromData(dataSet);
 
     if (som.getz() < (size_t) dataSet.ncols)
         throw "codebook dimension " + to_string(som.getz()) + " of " + loadfile
