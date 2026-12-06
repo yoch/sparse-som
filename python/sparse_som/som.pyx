@@ -277,15 +277,31 @@ def _direct_sqdist(codebook, w2, X, units, rows):
     E = (dim + nnz + 1) eps w2 of the exact value; when it is not above
     2^26 E (most of the mass on the row's columns), it is summed directly,
     as in the native code.
+
+    The pairs are taken in chunks of at most _ACT_BLOCK stored values (at
+    least one pair): on a degenerate codebook every unit is close to the
+    best one, and all pairs at once would hold nunits copies of the block.
     """
     starts = X.indptr[rows]
     lengths = X.indptr[rows + 1] - starts
-    pair = np.repeat(np.arange(len(rows)), lengths)
+    ends = np.cumsum(lengths)
+    out = np.empty(len(rows))
+    a = 0
+    while a < len(rows):
+        b = int(np.searchsorted(ends, ends[a] - lengths[a] + _ACT_BLOCK, side='right'))
+        b = min(max(b, a + 1), a + _ACT_BLOCK)
+        out[a:b] = _direct_sqdist_chunk(codebook, w2, X, units[a:b], starts[a:b], lengths[a:b])
+        a = b
+    return out
+
+
+def _direct_sqdist_chunk(codebook, w2, X, units, starts, lengths):
+    pair = np.repeat(np.arange(len(units)), lengths)
     elem = np.arange(lengths.sum()) - np.repeat(np.cumsum(lengths) - lengths - starts, lengths)
     w = codebook[units[pair], X.indices[elem]].astype(np.float64)
     e = X.data[elem].astype(np.float64) - w
-    nz = np.bincount(pair, e * e, minlength=len(rows))
-    wnz = np.bincount(pair, w * w, minlength=len(rows))
+    nz = np.bincount(pair, e * e, minlength=len(units))
+    wnz = np.bincount(pair, w * w, minlength=len(units))
     wu2 = w2[units]
     off = wu2 - wnz
     bound = 2. ** 26 * (codebook.shape[1] + lengths + 1) * np.finfo(np.float64).eps * wu2
