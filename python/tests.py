@@ -1056,3 +1056,20 @@ def test_frozen_projector_equivalence_and_isolation(cls, topol):
     # Direct instantiation is disallowed
     with pytest.raises(TypeError):
         FrozenProjector()
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', [(1e8, 1.0), (1.0, 2.0 ** -28)])
+def test_frozen_projector_off_support_mass(cls, big, step):
+    # w2 minus the squares on the row's columns cancels: summed directly
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    som = cls(1, 2, 2)
+    som.codebook = np.array([[[big, step], [big, 0.0]]])
+    proj = som.freeze()
+    np.testing.assert_array_equal(proj.bmus(X, qt_error=True), [[0, 1]])
+    assert proj.quantization_error == 0.0
+    one = cls(1, 1, 2)
+    one.codebook = np.array([[[big, step]]])
+    proj = one.freeze()
+    proj.bmus(X, qt_error=True)
+    assert proj.quantization_error == step

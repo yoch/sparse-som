@@ -307,9 +307,39 @@ inline void spmv_row(const float* vsp, const int* vind, size_t vsz,
     spmv_to_f64_scalar(vsp, vind, vsz, W_T, U_stride, acc);
 }
 
+// Squares of column k of W_T outside the row's columns vind[0..vsz), summed
+// directly over the dim features (see sparse_sqdist in som.h).
+template<class T>
+inline double offsupport_sqsum_T(const int* vind, size_t vsz, const T* W_T,
+                                 size_t U_stride, size_t k, size_t dim)
+{
+    const int* cols = vind;
+    std::vector<int> sorted;
+    if (!std::is_sorted(vind, vind + vsz)) {
+        sorted.assign(vind, vind + vsz);
+        std::sort(sorted.begin(), sorted.end());
+        cols = sorted.data();
+    }
+    double off = 0.;
+    size_t t = 0;
+    for (size_t j = 0; j < dim; ++j) {
+        while (t < vsz && (size_t)cols[t] < j)
+            ++t;
+        if (t < vsz && (size_t)cols[t] == j)
+            continue;
+        const double wj = (double)W_T[j * U_stride + k];
+        off += wj * wj;
+    }
+    return off;
+}
+
+// Direct squared distance to unit k, as sparse_sqdist in som.h: the mass
+// outside the row's columns is w2k minus the squares on them, summed directly
+// when that difference could lose more than 2^-26 of its value.
 template<class T>
 inline double sparse_sqdist_T(const float* vsp, const int* vind, size_t vsz,
-                              const T* W_T, size_t U_stride, size_t k, double w2k)
+                              const T* W_T, size_t U_stride, size_t k, double w2k,
+                              size_t dim)
 {
     double nz = 0., wnz = 0.;
     for (size_t j = 0; j < vsz; ++j) {
@@ -318,7 +348,9 @@ inline double sparse_sqdist_T(const float* vsp, const int* vind, size_t vsz,
         nz += e * e;
         wnz += wj * wj;
     }
-    return nz + std::max(0., w2k - wnz);
+    const double off = w2k - wnz;
+    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2k;   // 2^26 E
+    return nz + (off > bound ? off : offsupport_sqsum_T(vind, vsz, W_T, U_stride, k, dim));
 }
 
 } // namespace proj_detail
@@ -449,12 +481,12 @@ public:
                 double d2 = DBL_MAX;
                 k1 = 0; k2 = 0;
                 for (size_t k = 0; k < m_nunits; ++k) {
-                    const double d = proj_detail::sparse_sqdist_T(vsp, vind, vsz, wt, m_stride, k, w2[k]);
+                    const double d = proj_detail::sparse_sqdist_T(vsp, vind, vsz, wt, m_stride, k, w2[k], m_dim);
                     if (d < d1) { d2 = d1; k2 = k1; d1 = d; k1 = k; }
                     else if (d < d2) { d2 = d; k2 = k; }
                 }
             } else if (dsts) {
-                d1 = proj_detail::sparse_sqdist_T(vsp, vind, vsz, wt, m_stride, k1, w2[k1]);
+                d1 = proj_detail::sparse_sqdist_T(vsp, vind, vsz, wt, m_stride, k1, w2[k1], m_dim);
             }
 
             bmus[i] = k1;
