@@ -44,7 +44,7 @@ cdef extern from "lib/data.h":
         int nrows
         int ncols
         int nnz
-        float * _sqsum
+        double * _sqsum
 
 
 cdef extern from "lib/som.h":
@@ -56,13 +56,15 @@ cdef extern from "lib/som.h":
 _INT32_MAX = np.iinfo(np.int32).max
 
 
-def _working_csr(X, dim):
+def _canonical_csr(X, dim):
     """\
-    Return a CSR matrix the native code can read: float32 data, int32 sorted
-    and unique indices, contiguous arrays.
+    Return `X` as a canonical CSR matrix (sorted indices, no duplicates), with
+    the values in the dtype of `X`.
 
-    `X` itself is returned when it is already in that form (fast path);
-    otherwise a private canonical copy is made, and `X` is never modified.
+    `X` itself is returned when it is already canonical; otherwise a private
+    copy is made, and `X` is never modified. Duplicates are summed in the
+    original dtype, as scipy does (e.g. a logical OR for booleans, exact
+    float64 sums), before any conversion.
     Raise if `X` is not sparse or if its number of columns is not `dim`.
     """
     if not scipy.sparse.issparse(X):
@@ -77,22 +79,35 @@ def _working_csr(X, dim):
     if X.shape[0] > _INT32_MAX or X.nnz > _INT32_MAX:
         raise ValueError("data is too large: at most %d rows and %d non-zeros are supported"
                          % (_INT32_MAX, _INT32_MAX))
+    if not X.has_canonical_format:
+        X = X.copy()
+        # sorts the indices and sums duplicates, in place on the private copy
+        X.sum_duplicates()
+    return X
+
+
+def _working_csr(X, dim):
+    """\
+    Return a CSR matrix the native code can read: float32 data, int32 sorted
+    and unique indices, contiguous arrays (see :func:`_canonical_csr`).
+
+    `X` itself is returned when it is already in that form (fast path);
+    otherwise the arrays are converted, and `X` is never modified.
+    """
+    X = _canonical_csr(X, dim)
     if (X.dtype == np.float32
             and X.indices.dtype == np.int32 and X.indptr.dtype == np.int32
             and X.data.flags.c_contiguous and X.indices.flags.c_contiguous
-            and X.indptr.flags.c_contiguous
-            and X.has_canonical_format):
+            and X.indptr.flags.c_contiguous):
         return X
+    indices = np.ascontiguousarray(X.indices, dtype=np.int32)
+    indptr = np.ascontiguousarray(X.indptr, dtype=np.int32)
     W = scipy.sparse.csr_matrix(
-        (np.array(X.data, dtype=np.float32, copy=True),
-         np.array(X.indices, dtype=np.int32, copy=True),
-         np.array(X.indptr, dtype=np.int32, copy=True)),
+        (np.ascontiguousarray(X.data, dtype=np.float32), indices, indptr),
         shape=X.shape, copy=False)
-    # sorts the indices and sums duplicates, in place on the private copy
-    W.sum_duplicates()
-    W.data = np.ascontiguousarray(W.data, dtype=np.float32)
-    W.indices = np.ascontiguousarray(W.indices, dtype=np.int32)
-    W.indptr = np.ascontiguousarray(W.indptr, dtype=np.int32)
+    # the constructor may choose another index dtype
+    W.indices = indices
+    W.indptr = indptr
     return W
 
 
@@ -163,24 +178,27 @@ def _umatrix(som):
     prototype and the prototypes of its grid neighbors (see
     :func:`_neighbor_offsets`); 0 for a unit without neighbors (1x1 map).
     """
-    cb = np.asarray(som.codebook, dtype=np.float64)
+    cb = som.codebook       # a view: no copy of the codebook
     H, W = cb.shape[0], cb.shape[1]
     total = np.zeros((H, W))
     count = np.zeros((H, W))
     topol = som.topol
-    cols = np.arange(W)
-    # rows of the same parity share their neighbor offsets
-    for parity in (0, 1):
-        rows = np.arange(parity, H, 2)
-        for dy, dx in _neighbor_offsets(topol, parity):
-            ys = rows[(rows + dy >= 0) & (rows + dy < H)]
-            xs = cols[(cols + dx >= 0) & (cols + dx < W)]
-            if ys.size == 0 or xs.size == 0:
+    for y in range(H):
+        for dy, dx in _neighbor_offsets(topol, y):
+            # each edge once, from its first endpoint (the relation is symmetric)
+            if dy < 0 or (dy == 0 and dx < 0):
                 continue
-            src = np.ix_(ys, xs)
-            dst = np.ix_(ys + dy, xs + dx)
-            total[src] += np.linalg.norm(cb[src] - cb[dst], axis=-1)
-            count[src] += 1
+            i = y + dy
+            x0, x1 = max(0, -dx), min(W, W - dx)
+            if i >= H or x0 >= x1:
+                continue
+            # one row of edges at a time: working memory O(ncols * dim)
+            diff = np.subtract(cb[y, x0:x1], cb[i, x0 + dx:x1 + dx], dtype=np.float64)
+            dst = np.sqrt(np.einsum('ij,ij->i', diff, diff))
+            total[y, x0:x1] += dst
+            count[y, x0:x1] += 1
+            total[i, x0 + dx:x1 + dx] += dst
+            count[i, x0 + dx:x1 + dx] += 1
     umat = np.zeros((H, W))
     np.divide(total, count, out=umat, where=count > 0)
     return umat
@@ -397,9 +415,14 @@ cdef class BSom:
         :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        # scipy may canonicalize a matrix in place: work on a private copy
-        W = _working_csr(data, self.c_som.getz())
-        return _activation_map(self.codebook, W)
+        # canonical (scipy may canonicalize a matrix in place), in a precision
+        # at least that of the codebook and of the data
+        X = _canonical_csr(data, self.c_som.getz())
+        cb = self.codebook
+        dtype = np.result_type(cb.dtype, X.dtype)
+        if X.dtype != dtype:
+            X = X.astype(dtype)
+        return _activation_map(cb, X)
 
     @property
     def topol(self):
@@ -617,9 +640,14 @@ cdef class Som:
         :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        # scipy may canonicalize a matrix in place: work on a private copy
-        W = _working_csr(data, self.c_som.getz())
-        return _activation_map(self.codebook, W)
+        # canonical (scipy may canonicalize a matrix in place), in a precision
+        # at least that of the codebook and of the data
+        X = _canonical_csr(data, self.c_som.getz())
+        cb = self.codebook
+        dtype = np.result_type(cb.dtype, X.dtype)
+        if X.dtype != dtype:
+            X = X.astype(dtype)
+        return _activation_map(cb, X)
 
     @property
     def topol(self):

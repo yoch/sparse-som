@@ -82,25 +82,8 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
 
     const size_t sz = m_height * m_width * m_dim;
 
-    // check the file holds the sz float32 values before allocating
-    const streampos start = myfile.tellg();
-    myfile.seekg(0, ios::end);
-    const streamoff avail = myfile.tellg() - start;
-    myfile.seekg(start);
-    if (start < 0 || avail < 0 || (unsigned long long) avail < sz * sizeof(float))
-        throw "incomplete codebook in " + filename;
-
-    // allocate memory
-    codebook = new float[sz];
-
-    myfile.read((char*)codebook, sz * sizeof(*codebook));
-
-    if ((size_t) myfile.gcount() != sz * sizeof(*codebook))
-    {
-        delete [] codebook;
-        codebook = NULL;
-        throw "incomplete codebook in " + filename;
-    }
+    // the codebook is stored as float32 values
+    codebook = read_codebook_values<float>(myfile, sz, filename);
 
     myfile.close();
 
@@ -245,7 +228,7 @@ void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, siz
 #pragma omp parallel for
         for (idx_t i=0; i < (idx_t) data.nrows; ++i)
         {
-            dsts[i] = max(0.f, dsts[i] + data._sqsum[i]);
+            dsts[i] = max(0.f, (float) (dsts[i] + data._sqsum[i]));
         }
     }
 
@@ -446,7 +429,7 @@ void BSom::train(const CSR& data, size_t tmax,
                 double Qe = 0;
                 for (int i=0; i<data.nrows; ++i)
                 {
-                    Qe += sqrt(max(0.f, dsts[i] + data._sqsum[i]));
+                    Qe += sqrt(max(0.f, (float) (dsts[i] + data._sqsum[i])));
                 }
                 Qe /= data.nrows;
 

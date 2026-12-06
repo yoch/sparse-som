@@ -32,7 +32,7 @@ struct CSR
     int nrows;
     int ncols;
     int nnz;
-    float * _sqsum; // to store X^2
+    double * _sqsum; // to store X^2 (double: squares of float32 values are exact)
 };
 
 

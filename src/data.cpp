@@ -25,10 +25,10 @@ void CSR::normalize()
 #pragma omp parallel for
     for (int i=0; i<nrows; ++i)
     {
-        if (!(_sqsum[i] > 0.f))
+        if (!(_sqsum[i] > 0.))
             continue;
 
-        const float norm = std::sqrt(_sqsum[i]);
+        const float norm = std::sqrt(_sqsum[i]);   // as float, like the data
         double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
@@ -42,7 +42,7 @@ void CSR::normalize()
 void CSR::initSqSum()
 {
     if (!_sqsum)
-        _sqsum = new float[nrows];
+        _sqsum = new double[nrows];
 
 #pragma omp parallel for
     for (int i=0; i < nrows; ++i)

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <random>
 #include <atomic>
+#include <istream>
 
 // helper
 template<class T>
@@ -81,9 +82,67 @@ inline double rectdist(int y, int x, int i, int j, double & d2)
 inline double neighborhood(double d2, double radius, double stdCoeff)
 {
     const double sigma = radius * stdCoeff;
-    if (!(sigma > 0.))
+    const double twoSigma2 = 2. * sigma * sigma;  // may underflow to 0 for a tiny sigma
+    if (!(twoSigma2 > 0.))
         return d2 == 0. ? 1. : 0.;
-    return std::exp(-d2 / (2. * sigma * sigma));
+    return std::exp(-d2 / twoSigma2);
+}
+
+
+// IO block size, in number of float32 values (overridable for tests)
+#ifndef SOM_IO_BUFSIZE
+#define SOM_IO_BUFSIZE 16777216
+#endif
+
+/*
+ * Read the sz float32 values of a binary codebook from `in` into a new T[sz].
+ * For a regular file, its size is checked before allocating; for a stream of
+ * unknown size (e.g. a pipe), memory grows with the values actually read.
+ * Throws "incomplete codebook in <filename>" if the data ends early.
+ */
+template<class T>
+T * read_codebook_values(std::istream& in, size_t sz, const std::string& filename)
+{
+    const std::string incomplete = "incomplete codebook in " + filename;
+    const std::streampos start = in.tellg();
+    bool sized = false;
+    if (start != std::streampos(-1))
+    {
+        in.seekg(0, std::ios::end);
+        const std::streampos stop = in.tellg();
+        if (in && stop != std::streampos(-1))
+        {
+            sized = true;
+            if (stop < start || (unsigned long long) (stop - start) < sz * sizeof(float))
+                throw incomplete;
+        }
+        in.clear();
+        in.seekg(start);
+    }
+
+    std::vector<float> buf(std::min<size_t>(SOM_IO_BUFSIZE, sz));
+    std::vector<T> grown;           // only for streams of unknown size
+    T * out = sized ? new T[sz] : NULL;
+    for (size_t k=0; k < sz; k += buf.size())
+    {
+        const size_t toread = std::min<size_t>(buf.size(), sz - k);
+        in.read((char*) buf.data(), toread * sizeof(float));
+        if ((size_t) in.gcount() != toread * sizeof(float))
+        {
+            delete [] out;
+            throw incomplete;
+        }
+        if (out)
+            std::copy(buf.begin(), buf.begin() + toread, out + k);
+        else
+            grown.insert(grown.end(), buf.begin(), buf.begin() + toread);
+    }
+    if (!out)
+    {
+        out = new T[sz];
+        std::copy(grown.begin(), grown.end(), out);
+    }
+    return out;
 }
 
 

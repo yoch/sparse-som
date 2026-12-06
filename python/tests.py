@@ -840,3 +840,89 @@ def test_som_online_cutoff_matches_batch(topol, radius):
             if dist <= radius + 1:
                 expected[i, j] += alpha * ref_weight(d2, radius, std) * (x - cb[i, j])
     np.testing.assert_allclose(som.codebook, expected, rtol=1e-12, atol=1e-12)
+
+
+########################## second review follow-ups ##########################
+
+def test_som_exact_match_has_zero_quantization_error():
+    # large values: x^2 is not representable in float32
+    som = _make(Som, [[[20005.0], [40010.0]]])
+    X = sp.csr_matrix(np.array([[20005.0], [40010.0], [30000.0]], dtype=np.float32))
+    bmus, _, dsts = som._bmus_and_seconds(X)
+    np.testing.assert_array_equal(bmus, [0, 1, 0])
+    np.testing.assert_allclose(np.sqrt(dsts), [0.0, 0.0, 9995.0], atol=1e-6)
+    som.bmus(X[:1], qt_error=True)
+    assert som.quantization_error == 0.0
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_boolean_duplicates_match_scipy_semantics(cls):
+    # two True at the same index are one active bit, as in X.toarray()
+    dup = sp.csr_matrix((np.array([True, True]), np.array([0, 0]), np.array([0, 2])), shape=(1, 1))
+    assert dup.toarray()[0, 0] == 1
+    data, indices = dup.data.copy(), dup.indices.copy()
+    som = _make(cls, [[[1.0], [2.0]]])
+    for X in (dup, dup.tocoo(), sp.csr_matrix(dup.toarray())):
+        np.testing.assert_array_equal(som.bmus(X), [[0, 0]])
+        np.testing.assert_allclose(som.activation_map(X).ravel(), [0, 1])
+    np.testing.assert_array_equal(dup.data, data)
+    np.testing.assert_array_equal(dup.indices, indices)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_float64_duplicates_summed_before_conversion(cls):
+    # 1e8 + 1 - 1e8 = 1 in float64, but 0 once converted to float32
+    X = sp.csr_matrix((np.array([1e8, 1.0, -1e8]), np.array([0, 0, 0]), np.array([0, 3])), shape=(1, 1))
+    som = _make(cls, [[[0.0], [1.0]]])
+    np.testing.assert_array_equal(som.bmus(X), [[0, 1]])
+    np.testing.assert_array_equal(som.bmus(X.tocoo()), [[0, 1]])
+
+
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_som_activation_map_keeps_float64(sklearn, monkeypatch):
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    som = _make(Som, [[[1.0], [1.00000004]]])
+    act = som.activation_map(sp.csr_matrix(np.array([[1.00000004]])))
+    assert act.dtype == np.float64
+    assert act.ravel().argmin() == 1
+    np.testing.assert_allclose(act.ravel(), [4e-8, 0], atol=1e-8)
+
+
+def test_umatrix_bounded_memory():
+    import tracemalloc
+    som = BSom(24, 24, 4096, seed=0)
+    tracemalloc.start()
+    umat = som.umatrix
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    # works on one row of edges at a time (float64), never on a copy of the codebook
+    row_bytes = som.ncols * som.dim * 8
+    assert peak < 4 * row_bytes
+    assert peak < som.codebook.nbytes / 4
+    np.testing.assert_allclose(umat, ref_umatrix(som.codebook, topology.RECT), rtol=1e-6)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('rN', [1e-200, 1e-160, 5e-324])
+def test_tiny_final_radius(cls, rN):
+    X = sp.csr_matrix(np.eye(2), dtype=np.float32)
+    som = cls(2, 2, 2, seed=0)
+    if cls is Som:
+        som.train(X, tmax=20, rN=rN)
+    else:
+        som.train(X, epochs=3, rN=rN)
+    assert np.all(np.isfinite(som.codebook))
+
+
+def test_classifier_reads_at_most_one_extra_label():
+    consumed = []
+
+    def labels():
+        for i in range(10 ** 6):
+            consumed.append(i)
+            yield 0
+
+    X = sp.random(5, 3, density=0.5, format='csr', dtype='f', random_state=0)
+    with pytest.raises(ValueError, match='more than 5 labels for 5 samples'):
+        SomClassifier(BSom, 2, 2).fit(X, labels())
+    assert len(consumed) == 6

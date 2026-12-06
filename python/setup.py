@@ -51,20 +51,25 @@ def _openmp_candidates():
 
 OPENMP_TEST = """\
 #include <omp.h>
-int main(void) { return omp_get_max_threads() > 0 ? 0 : 1; }
+#include <vector>
+int main() { std::vector<int> v(omp_get_max_threads()); return v.empty() ? 1 : 0; }
 """
 
 
 def _check_flags(compiler, cflags, ldflags):
-    "Whether `compiler` compiles and links an OpenMP program with these flags."
+    """\
+    Whether `compiler` compiles and links a C++ OpenMP program with these
+    flags, with the same C++ compiler and linker as the extension.
+    """
     from setuptools.errors import CompileError, LinkError
     tmp = tempfile.mkdtemp()
     try:
-        src = os.path.join(tmp, 'omp_test.c')
+        src = os.path.join(tmp, 'omp_test.cpp')
         with open(src, 'w') as f:
             f.write(OPENMP_TEST)
-        objs = compiler.compile([src], output_dir=tmp, extra_postargs=cflags)
-        compiler.link_executable(objs, 'omp_test', output_dir=tmp, extra_postargs=ldflags)
+        objs = compiler.compile([src], output_dir=tmp, extra_postargs=['-std=c++11'] + cflags)
+        compiler.link_executable(objs, 'omp_test', output_dir=tmp, extra_postargs=ldflags,
+                                 target_lang='c++')
         return True
     except (CompileError, LinkError, OSError):
         return False

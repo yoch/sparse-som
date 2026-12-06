@@ -29,6 +29,13 @@ for cli in sparse-som sparse-bsom; do
     expect_error "invalid option -x" "$B/$cli" -i in.txt -y 2 -x 0
     expect_error "invalid option -R" "$B/$cli" -i in.txt -y 2 -x 2 -R -1
     expect_error "incomplete codebook" "$B/$cli" -i in.txt -l truncated.bin
+    # codebooks read from a pipe (no seeking)
+    cat cb.bin | "$B/$cli" -i in.txt -l /dev/stdin -O piped.txt >out.txt 2>&1 \
+        || { echo "FAIL: $cli loading a codebook from a pipe"; cat out.txt; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -l cb.bin -O direct.txt >/dev/null 2>&1
+    [ "$(head -1 piped.txt)" = "$(head -1 direct.txt)" ] || { echo "FAIL: $cli piped codebook header"; fails=$((fails+1)); }
+    cat truncated.bin | expect_error "incomplete codebook" "$B/$cli" -i in.txt -l /dev/stdin
+    printf '100000 100000 100000\nabcd' | expect_error "incomplete codebook" "$B/$cli" -i in.txt -l /dev/stdin
     expect_error "bad header" "$B/$cli" -i in.txt -l in.txt
 done
 

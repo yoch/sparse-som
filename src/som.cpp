@@ -33,10 +33,7 @@ size_t NBSTABLES = 0;
 #define SQRT2 1.4142135623730951
 
 
-// IO buffer (64 Mo by default), in number of floats; overridable for tests
-#ifndef SOM_IO_BUFSIZE
-#define SOM_IO_BUFSIZE 16777216
-#endif
+// IO buffer for writing (64 Mo by default, see SOM_IO_BUFSIZE in som.h)
 #define BUFSIZE ((size_t) SOM_IO_BUFSIZE)
 static float iobuf[BUFSIZE];
 
@@ -95,30 +92,8 @@ Som::Som(const std::string& filename, topology topo, int verbose, long long seed
 
     const size_t sz = m_height * m_width * m_dim;
 
-    // check the file holds the sz float32 values before allocating
-    const streampos start = myfile.tellg();
-    myfile.seekg(0, ios::end);
-    const streamoff avail = myfile.tellg() - start;
-    myfile.seekg(start);
-    if (start < 0 || avail < 0 || (unsigned long long) avail < sz * sizeof(float))
-        throw "incomplete codebook in " + filename;
-
-    // allocate memory
-    codebook = new double[sz];
-
-    // the codebook is stored as float32 values; read it block by block
-    for (size_t k=0; k < sz; k+=BUFSIZE)
-    {
-        const size_t toread = min<size_t>(BUFSIZE, sz - k);
-        myfile.read((char*)iobuf, toread * sizeof(*iobuf));
-        if ((size_t) myfile.gcount() != toread * sizeof(*iobuf))
-        {
-            delete [] codebook;
-            codebook = NULL;
-            throw "incomplete codebook in " + filename;
-        }
-        copy(iobuf, iobuf + toread, codebook + k);
-    }
+    // the codebook is stored as float32 values
+    codebook = read_codebook_values<double>(myfile, sz, filename);
 
     myfile.close();
 
@@ -381,7 +356,7 @@ void Som::getBmus(const CSR& data, size_t * const bmus, double * const dsts, siz
 #pragma omp parallel for
         for (idx_t i=0; i < (idx_t) data.nrows; ++i)
         {
-            dsts[i] = max(0., dsts[i] + data._sqsum[i]);
+            dsts[i] = max(0., dsts[i] + data._sqsum[i]);   // X^2 in double precision
         }
     }
 

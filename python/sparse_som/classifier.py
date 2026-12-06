@@ -1,5 +1,6 @@
 from . import som
 from collections import defaultdict, Counter
+import itertools
 from operator import itemgetter
 import numpy as np
 
@@ -93,10 +94,13 @@ class SomClassifier:
         """\
         Return `labels` as a list, checking there is one label per row of `data`.
         """
-        labels = list(labels)
-        if len(labels) != data.shape[0]:
-            raise ValueError("got %d labels for %d samples: one label per row is required"
-                             % (len(labels), data.shape[0]))
+        n = data.shape[0]
+        # read at most one label too many: an endless iterable is rejected too
+        labels = list(itertools.islice(labels, n + 1))
+        if len(labels) != n:
+            got = len(labels) if len(labels) <= n else 'more than %d' % n
+            raise ValueError("got %s labels for %d samples: one label per row is required"
+                             % (got, n))
         return labels
 
     def _calibrate(self, data, labels):
