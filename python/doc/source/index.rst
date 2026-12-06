@@ -173,7 +173,12 @@ distance of 1 cannot be told from 0.
 * :meth:`~sparse_som.Som.bmus` ranks the units with that identity in float64,
   then ranks again, with a direct distance, the units closer than its error
   bound. The quantization error is that direct distance (an exact match
-  gives 0).
+  gives 0). The direct distance sums ``(x_j - w_j)^2`` over the nonzero
+  columns of the sample, plus the prototype mass outside them, taken as
+  ``|w|^2`` minus the squares on those columns; when that difference could
+  lose more than ``2^-26`` of its value (most of the prototype mass on the
+  sample's columns), the mass outside is summed directly, which costs one
+  pass over the prototype.
 * :meth:`~sparse_som.Som.activation_map` computes the identity in the common
   precision of the codebook and the data (float32 for a
   :class:`~sparse_som.BSom` with float32 data, without scikit-learn), with no
