@@ -924,6 +924,66 @@ def test_close_candidates_ranked_exactly(cls):
     assert som.quantization_error == 0.0
 
 
+########################## activation map precision ##########################
+
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_activation_map_large_norms(sklearn, monkeypatch):
+    # |x|^2 = 1e16: the identity cannot tell distances 1 and 0 apart
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    som = _make(Som, [[[1e8 + 1], [1e8], [1e8 + 2]]])
+    X = sp.csr_matrix(np.array([[1e8]]))
+    act = som.activation_map(X)
+    np.testing.assert_array_equal(act.ravel(), [1, 0, 2])
+    assert act.ravel().argmin() == np.ravel_multi_index(som.bmus(X)[0], (som.nrows, som.ncols))
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_activation_map_exact_matches(cls, sklearn, monkeypatch):
+    # samples identical to prototypes, in dimension 1000
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    som = cls(4, 4, 1000, seed=0)
+    X = sp.csr_matrix(som.codebook.reshape(16, -1)[:5])
+    act = som.activation_map(X)
+    np.testing.assert_array_equal(np.diag(act[:5]), 0)
+    np.testing.assert_array_equal(act.argmin(axis=0), np.arange(5))
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+@pytest.mark.parametrize('block', [1, 7, 1 << 21])
+def test_activation_map_blocks(cls, sklearn, block, monkeypatch):
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    monkeypatch.setattr(som_module, '_ACT_BLOCK', block)
+    rng = np.random.RandomState(3)
+    cb = rng.rand(3, 4, 6).astype(_dtype(cls))
+    dense = sp.random(11, 6, density=0.5, random_state=4).toarray()
+    dense[2] = 0                                # an empty row
+    X = sp.csr_matrix(dense)
+    act = _make(cls, cb).activation_map(X)
+    expected = np.sqrt(((cb.reshape(-1, 6)[:, None, :].astype(float) - X.toarray()[None]) ** 2).sum(-1))
+    assert act.dtype == np.result_type(cb.dtype, X.dtype)
+    np.testing.assert_allclose(act, expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_activation_map_agrees_with_bmus(cls, sklearn, monkeypatch):
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    X = sp.random(300, 40, density=0.2, format='csr', dtype='f', random_state=5)
+    som = cls(6, 7, 40, seed=1)
+    bmus = som.bmus(X)
+    act = som.activation_map(X)
+    np.testing.assert_array_equal(act.argmin(axis=0), bmus[:, 0] * som.ncols + bmus[:, 1])
+    som.bmus(X, qt_error=True)
+    assert act.min(axis=0).mean() == pytest.approx(som.quantization_error, rel=1e-6)
+
+
+def test_activation_map_empty_input():
+    som = BSom(2, 3, 4, seed=0)
+    assert som.activation_map(sp.csr_matrix((0, 4), dtype='f')).shape == (6, 0)
+
+
 def test_umatrix_bounded_memory():
     import tracemalloc
     som = BSom(24, 24, 4096, seed=0)

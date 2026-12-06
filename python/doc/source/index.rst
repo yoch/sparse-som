@@ -143,12 +143,13 @@ distance of 1 cannot be told from 0.
   then ranks again, with a direct distance, the units closer than its error
   bound. The quantization error is that direct distance (an exact match
   gives 0).
-* :meth:`~sparse_som.Som.activation_map` computes the identity in the common
-  precision of the codebook and the data (float32 for a
-  :class:`~sparse_som.BSom` with float32 data, without scikit-learn), with no
-  second ranking: the distances of close units, and distances near 0, are
-  approximate. :meth:`~sparse_som.Som.bmus` is the reference for the winning
-  units.
+* :meth:`~sparse_som.Som.activation_map` computes the identity in float64,
+  then gives the same direct distance to the closest unit of each sample and
+  to the units within the error bound of it. It works on the data in their
+  own precision: for float64 values that float32 rounds, its closest unit
+  may differ from the one :meth:`~sparse_som.Som.bmus` finds on the rounded
+  data. Distances to the other units keep the identity's error, small
+  relative to them.
 * The online training ranks the units with the identity only.
 
 

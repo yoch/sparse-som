@@ -204,23 +204,113 @@ def _umatrix(som):
     return umat
 
 
-def _eucdist(codebook, data):
-    """Euclidean distances between the rows of a 2D codebook and of a CSR matrix,
-    as a (nodes, samples) array, like pairwise_distances(codebook, data)."""
-    dst = -2 * np.asarray(data.dot(codebook.T)).T
-    dst += (codebook ** 2).sum(axis=1)[:, np.newaxis]
-    dst += np.asarray(data.power(2).sum(axis=1)).ravel()[np.newaxis, :]
-    np.clip(dst, 0, None, out=dst)
-    np.sqrt(dst, out=dst)
-    return dst
+# float64 values per work block of activation_map (32 MiB)
+_ACT_BLOCK = 1 << 22
 
 
-def _activation_map(codebook, data):
-    # a view on the (height, width, dim) codebook, one row per node
+def _row_sqnorms(X):
+    "Squared norms of the rows of a CSR matrix, in float64."
+    rows = np.repeat(np.arange(X.shape[0]), np.diff(X.indptr))
+    v = X.data.astype(np.float64)
+    return np.bincount(rows, v * v, minlength=X.shape[0])
+
+
+def _sq_identity(codebook, w2, X, x2):
+    """\
+    |w|^2 - 2 x.w + |x|^2 between the rows of `codebook` (nunits, dim) and of
+    the CSR matrix `X`, in float64, as a (nunits, nsamples) array.
+    """
+    X = X.astype(np.float64)
+    d2 = np.empty((codebook.shape[0], X.shape[0]))
+    step = max(1, _ACT_BLOCK // max(1, codebook.shape[1]))
+    for u in range(0, codebook.shape[0], step):
+        W = codebook[u:u + step].astype(np.float64)
+        d2[u:u + step] = np.asarray(X.dot(W.T)).T
+    d2 *= -2
+    d2 += w2[:, np.newaxis]
+    d2 += x2[np.newaxis, :]
+    np.clip(d2, 0, None, out=d2)
+    return d2
+
+
+def _direct_sqdist(codebook, w2, X, units, rows):
+    """\
+    Squared distances between the units `units` of `codebook` and the rows
+    `rows` of the canonical CSR matrix X (pairwise): the sum, over the row's
+    columns, of (x_j - w_j)^2, plus the unit's mass outside those columns.
+    Unlike the identity, it cancels no large terms on the row's columns.
+    """
+    starts = X.indptr[rows]
+    lengths = X.indptr[rows + 1] - starts
+    pair = np.repeat(np.arange(len(rows)), lengths)
+    elem = np.arange(lengths.sum()) - np.repeat(np.cumsum(lengths) - lengths - starts, lengths)
+    w = codebook[units[pair], X.indices[elem]].astype(np.float64)
+    e = X.data[elem].astype(np.float64) - w
+    nz = np.bincount(pair, e * e, minlength=len(rows))
+    wnz = np.bincount(pair, w * w, minlength=len(rows))
+    return nz + np.maximum(w2[units] - wnz, 0)
+
+
+def _activation_map(codebook, data, dtype):
+    """\
+    Euclidean distances between the units of `codebook` and the rows of the
+    canonical CSR matrix `data`, as a (nunits, nsamples) array of `dtype`.
+
+    The identity |w|^2 - 2 x.w + |x|^2 is computed in float64: by
+    scikit-learn when available (straight into the result), otherwise by
+    blocks of samples and of units. Its error grows with the squared norms:
+    for each sample, the units within that error of the closest one (the
+    closest one included) get the direct distance instead, as in bmus.
+    """
     codebook = codebook.reshape(-1, codebook.shape[-1])
-    if not HAS_SKLEARN:
-        return _eucdist(codebook, data)
-    return pairwise_distances(codebook, data, metric='euclidean', n_jobs=-1)
+    nunits, dim = codebook.shape
+    n = data.shape[0]
+    w2 = np.empty(nunits)
+    step = max(1, _ACT_BLOCK // max(1, dim))
+    for u in range(0, nunits, step):
+        W = codebook[u:u + step].astype(np.float64)
+        w2[u:u + step] = np.einsum('ij,ij->i', W, W)
+    x2 = _row_sqnorms(data)
+    # relative error bound of the float64 identity, as in the native code;
+    # with scikit-learn, the distances are rounded to `dtype`, which adds a
+    # relative error rel to their squares
+    gamma = 4. * (dim + 4) * np.finfo(np.float64).eps
+    if HAS_SKLEARN:
+        out = pairwise_distances(codebook, data, metric='euclidean', n_jobs=-1)
+        if out.dtype != dtype:
+            out = out.astype(dtype)
+        rel = 4 * np.finfo(dtype).eps
+    else:
+        out = np.empty((nunits, n), dtype=dtype)
+        rel = 0.
+    squared = not HAS_SKLEARN       # the blocks hold squared distances
+    wmax = 2 * gamma * w2.max() if nunits else 0.
+    step = max(1, _ACT_BLOCK // max(1, nunits))
+    for s in range(0, n, step):
+        X = data[s:s + step]
+        m = X.shape[0]
+        xs2 = x2[s:s + m]
+        d = _sq_identity(codebook, w2, X, xs2) if squared else out[:, s:s + m]
+        # unit k is close to the best unit b if d2[k] - d2[b] <= err[k] + err[b],
+        # with err[k] = gamma (2 w2[k] + x2) + rel d2[k]: one pass over the
+        # block with the largest w2, then the exact test on the units it keeps
+        dbest = d.min(axis=0).astype(np.float64)
+        rhs = (dbest if squared else dbest * dbest) * (1 + rel) + wmax + 2 * gamma * xs2
+        bound = (rhs + wmax) / (1 - rel)
+        if not squared:
+            bound = np.sqrt(bound)
+        bound = np.nextafter(bound.astype(d.dtype), np.inf)
+        units, rows = np.nonzero(d <= bound[np.newaxis, :])
+        dk = d[units, rows].astype(np.float64)
+        if not squared:
+            dk *= dk
+        keep = dk * (1 - rel) - 2 * gamma * w2[units] <= rhs[rows]
+        units, rows = units[keep], rows[keep]
+        if squared:
+            np.sqrt(d, out=d)
+            out[:, s:s + m] = d
+        out[units, s + rows] = np.sqrt(_direct_sqdist(codebook, w2, X, units, rows))
+    return out
 
 
 def _seed(seed):
@@ -415,10 +505,11 @@ cdef class BSom:
         :class:`Som`): for large inputs, process the samples in chunks, or use
         :meth:`bmus` which only keeps the best units.
 
-        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
-        precision of the codebook and the data: those of close units, and
-        those near 0, are approximate when the norms are large (see
-        :ref:`precision`). :meth:`bmus` is the reference for the winners.
+        The distances come from ``|w|^2 - 2 x.w + |x|^2`` in float64 (with
+        work blocks of at most 32 MiB); for each sample, the closest unit and the
+        units too close to it for that formula get a direct distance, as in
+        :meth:`bmus` (see :ref:`precision`). The result is in the common
+        precision of the codebook and the data.
 
         :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
@@ -429,11 +520,10 @@ cdef class BSom:
         # at least that of the codebook and of the data
         X = _canonical_csr(data, self.c_som.getz())
         cb = self.codebook
-        # both operands in that precision before any product or square
         dtype = np.result_type(cb.dtype, X.dtype)
         if X.dtype != dtype:
             X = X.astype(dtype)
-        return _activation_map(cb.astype(dtype, copy=False), X)
+        return _activation_map(cb, X, dtype)
 
     @property
     def topol(self):
@@ -651,10 +741,11 @@ cdef class Som:
         :class:`Som`): for large inputs, process the samples in chunks, or use
         :meth:`bmus` which only keeps the best units.
 
-        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
-        precision of the codebook and the data: those of close units, and
-        those near 0, are approximate when the norms are large (see
-        :ref:`precision`). :meth:`bmus` is the reference for the winners.
+        The distances come from ``|w|^2 - 2 x.w + |x|^2`` in float64 (with
+        work blocks of at most 32 MiB); for each sample, the closest unit and the
+        units too close to it for that formula get a direct distance, as in
+        :meth:`bmus` (see :ref:`precision`). The result is in the common
+        precision of the codebook and the data.
 
         :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
@@ -665,11 +756,10 @@ cdef class Som:
         # at least that of the codebook and of the data
         X = _canonical_csr(data, self.c_som.getz())
         cb = self.codebook
-        # both operands in that precision before any product or square
         dtype = np.result_type(cb.dtype, X.dtype)
         if X.dtype != dtype:
             X = X.astype(dtype)
-        return _activation_map(cb.astype(dtype, copy=False), X)
+        return _activation_map(cb, X, dtype)
 
     @property
     def topol(self):
