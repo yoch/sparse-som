@@ -1,5 +1,7 @@
 #include "som.h"
 
+#include <stdexcept>
+
 #include <cstdlib>
 #include <random>
 #include <ctime>
@@ -38,14 +40,18 @@ size_t NBSTABLES = 0;
 static float iobuf[BUFSIZE];
 
 
-Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
+Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed, bool toroidal) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
+    m_toroidal(toroidal),
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
+    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
     setTopology(topo);
 
     codebook = new double[h*w*d];
@@ -54,8 +60,9 @@ Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long see
     init();
 }
 
-Som::Som(const std::string& filename, topology topo, int verbose, long long seed) :
+Som::Som(const std::string& filename, topology topo, int verbose, long long seed, bool toroidal) :
     m_topo(topo),
+    m_toroidal(toroidal),
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
@@ -86,6 +93,9 @@ Som::Som(const std::string& filename, topology topo, int verbose, long long seed
     m_height = h;
     m_width = w;
     m_dim = d;
+    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
 
     if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(double) / (m_height * m_width))
         throw "codebook too large in " + filename;
@@ -237,25 +247,27 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
     const bool hexa = (m_topo == HEXA);
     const int ri = min<double>(m_height, floor(hexa ? cutoff / HEX_H : cutoff)),
               rj = min<double>(m_width, floor(hexa ? cutoff + 0.5 : cutoff));
-    const int startI = max(0,y-ri),
-              stopI = min((int)m_height-1,y+ri),
-              startJ = max(0,x-rj),
-              stopJ = min((int)m_width-1,x+rj);
+    const int H = (int)m_height, W = (int)m_width;
+    const bool fullI = m_toroidal && (2 * ri + 1 >= H);
+    const bool fullJ = m_toroidal && (2 * rj + 1 >= W);
+    const int startI = m_toroidal ? (fullI ? 0 : -ri) : max(0, y - ri);
+    const int stopI  = m_toroidal ? (fullI ? H - 1 : ri) : min(H - 1, y + ri);
+    const int startJ = m_toroidal ? (fullJ ? 0 : -rj) : max(0, x - rj);
+    const int stopJ  = m_toroidal ? (fullJ ? W - 1 : rj) : min(W - 1, x + rj);
     const int ind = data.indptr[n];
     const int vsz = data.indptr[n+1] - ind;
     const float * const vsp = &data.data[ind];
     const int * const vind = &data.indices[ind];
 
-//#pragma omp parallel for collapse(2)
-    //schedule(static,stopJ-startJ+1)
-    //if ((stopI-startI)*(stopJ-startJ)>=100)
-    for(int i = startI; i <= stopI; ++i)
+    for (int ii = startI; ii <= stopI; ++ii)
     {
-        for(int j = startJ; j <= stopJ; ++j)
+        const int i = (m_toroidal && !fullI) ? ((y + ii + H) % H) : ii;
+        for (int jj = startJ; jj <= stopJ; ++jj)
         {
+            const int j = (m_toroidal && !fullJ) ? ((x + jj + W) % W) : jj;
             double d2;
 
-            if (fdist(y, x, i, j, d2) > radius+1)
+            if (gridDist(y, x, i, j, d2) > radius+1)
                 continue;
 
             const size_t idx = i * m_width + j;
@@ -430,7 +442,7 @@ double Som::topographicError(size_t * const bmus, size_t * const second, size_t 
                   x0 = bmus[k] % m_width,
                   y1 = second[k] / m_width,
                   x1 = second[k] % m_width;
-        if (fdist(y0, x0, y1, x1, d2) > 1)
+        if (gridDist(y0, x0, y1, x1, d2) > 1)
         {
             errors++;
         }

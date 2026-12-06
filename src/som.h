@@ -75,6 +75,35 @@ inline double rectdist(int y, int x, int i, int j, double & d2)
     return std::max(std::abs(i-y),std::abs(j-x));
 }
 
+inline double eucdist_toroidal(int y, int x, int i, int j, int h, int w, double & d2)
+{
+    const int dy = std::min(std::abs(i - y), h - std::abs(i - y));
+    const int dx = std::min(std::abs(j - x), w - std::abs(j - x));
+    d2 = squared(dy) + squared(dx);
+    return std::sqrt(d2);
+}
+
+inline double eucdist_hexa_toroidal(int y, int x, int i, int j, int h, int w, double & d2)
+{
+    // odd rows are shifted by half a cell to the right; requires h == 1 or even h
+    const int dy = std::min(std::abs(i - y), h - std::abs(i - y));
+    const double x6 = x + 0.5 * (y & 1);
+    const double j6 = j + 0.5 * (i & 1);
+    const double dx_raw = std::abs(j6 - x6);
+    const double dx = std::min(dx_raw, (double)w - dx_raw);
+    d2 = squared(dy * HEX_H) + squared(dx);
+    return std::sqrt(d2);
+}
+
+inline double rectdist_toroidal(int y, int x, int i, int j, int h, int w, double & d2)
+{
+    const int dy = std::min(std::abs(i - y), h - std::abs(i - y));
+    const int dx = std::min(std::abs(j - x), w - std::abs(j - x));
+    d2 = squared(dy) + squared(dx);
+    return std::max(dy, dx);
+}
+
+
 /*
  * Gaussian neighborhood weight h = exp(-d2 / (2 sigma^2)), with
  * sigma = radius * stdCoeff.
@@ -448,8 +477,8 @@ class Som
 public:
 
     // seed < 0: random seed (see make_seed)
-    Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
-    Som(const std::string& filename, topology=RECT, int=0, long long seed=-1);
+    Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1, bool toroidal=false);
+    Som(const std::string& filename, topology=RECT, int=0, long long seed=-1, bool toroidal=false);
     ~Som();
 
     void initFromData(const CSR& data);
@@ -474,12 +503,14 @@ public:
 
     inline int getverb() const {return m_verbose;}
     inline void setverb(int v) {m_verbose = v;}
-    inline topology getTopology() {return m_topo;}
+    inline topology getTopology() const {return m_topo;}
+    inline bool isToroidal() const {return m_toroidal;}
 
 private:
 
     void init();
     void setTopology(topology);
+    inline double gridDist(int y, int x, int i, int j, double& d2) const;
     void update(const CSR& data, size_t n, size_t k, double r, double a, double s);
     size_t getBmu(const CSR& data, const size_t n, double& d) const;
     void stabilize(size_t k);
@@ -491,6 +522,7 @@ private:
     size_t m_dim;  // taille du vecteur
 
     topology m_topo;
+    bool m_toroidal;
 	int m_verbose;
     double (*fdist) (int, int, int, int, double&);
 
@@ -509,8 +541,8 @@ class BSom
 public:
 
     // seed < 0: random seed (see make_seed)
-    BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
-    BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1);
+    BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1, bool toroidal=false);
+    BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1, bool toroidal=false);
     ~BSom();
 
     void initFromData(const CSR& data);
@@ -534,12 +566,14 @@ public:
 
     inline int getverb() const {return m_verbose;}
     inline void setverb(int v) {m_verbose = v;}
-    inline topology getTopology() { return m_topo; }
+    inline topology getTopology() const { return m_topo; }
+    inline bool isToroidal() const { return m_toroidal; }
 
 private:
 
     void init();
     void setTopology(topology);
+    inline double gridDist(int y, int x, int i, int j, double& d2) const;
     void update(const CSR& data, const float r, const float s, size_t * const bmus);
     //size_t getBmu(const sparse_vec& v, float& d) const;
     void trainOneEpoch(const CSR&, float radius, float stdCoef,
@@ -552,6 +586,7 @@ private:
     size_t m_dim;  // taille du vecteur
 
     topology m_topo;
+    bool m_toroidal;
     int m_verbose;
     double (*fdist) (int, int, int, int, double&);
 
@@ -559,6 +594,31 @@ private:
 
     float* codebook;
 };
+
+
+inline double Som::gridDist(int y, int x, int i, int j, double& d2) const
+{
+    if (!m_toroidal)
+        return fdist(y, x, i, j, d2);
+    switch (m_topo) {
+    case CIRC: return eucdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    case HEXA: return eucdist_hexa_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    case RECT:
+    default:   return rectdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    }
+}
+
+inline double BSom::gridDist(int y, int x, int i, int j, double& d2) const
+{
+    if (!m_toroidal)
+        return fdist(y, x, i, j, d2);
+    switch (m_topo) {
+    case CIRC: return eucdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    case HEXA: return eucdist_hexa_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    case RECT:
+    default:   return rectdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
+    }
+}
 
 }
 

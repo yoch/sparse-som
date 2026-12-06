@@ -57,6 +57,20 @@ for cli in sparse-som sparse-bsom; do
     check expect_error "invalid option -S" "$B/$cli" -i in.txt -y 2 -x 2 -S -1
     check expect_error "invalid option -S" "$B/$cli" -i in.txt -y 2 -x 2 -S 99999999999999999999
     check expect_error "cannot combine -l and -I" "$B/$cli" -i in.txt -l cb.bin -I
+    "$B/$cli" -i in.txt -y 4 -x 4 -W -o cb_tor.bin >out.txt 2>&1 || { echo "FAIL: $cli toroidal RECT"; cat out.txt; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -y 4 -x 4 -n 6 -W -o cb_tor_hex.bin >out.txt 2>&1 || { echo "FAIL: $cli toroidal HEXA"; cat out.txt; fails=$((fails+1)); }
+    check expect_error "even number of rows" "$B/$cli" -i in.txt -y 3 -x 4 -n 6 -W
+    # toroidal default radius is max(x,y)/2 (here 3 for 4x6), at least 1
+    "$B/$cli" -i in.txt -y 4 -x 6 -W -S 7 -o tr_def.bin >/dev/null 2>&1 \
+        && "$B/$cli" -i in.txt -y 4 -x 6 -W -S 7 -r 3 -o tr_r3.bin >/dev/null 2>&1 \
+        && cmp -s tr_def.bin tr_r3.bin \
+        || { echo "FAIL: $cli toroidal default radius"; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -y 1 -x 1 -W -o tr_1x1.bin >out.txt 2>&1 \
+        || { echo "FAIL: $cli toroidal 1x1"; cat out.txt; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -l cb_tor_hex.bin -n 6 -W -o tr_reload.bin >out.txt 2>&1 \
+        || { echo "FAIL: $cli reloading a toroidal codebook"; cat out.txt; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -y 3 -x 2 -o odd.bin >/dev/null 2>&1
+    check expect_error "even number of rows" "$B/$cli" -i in.txt -l odd.bin -n 6 -W
 done
 
 if [ $fails -ne 0 ]; then

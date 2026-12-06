@@ -325,6 +325,155 @@ static void test_init_from_data()
     remove("test_init.txt");
 }
 
+/////////////////////////////// toroidal topology ///////////////////////////////
+
+static void test_toroidal_distances()
+{
+    double d2 = 0.;
+    // 4x6 grid: opposite edges are at distance 1
+    CHECK(fabs(eucdist_toroidal(0, 0, 3, 0, 4, 6, d2) - 1.0) < 1e-12 && fabs(d2 - 1.0) < 1e-12);
+    CHECK(fabs(eucdist_toroidal(0, 0, 0, 5, 4, 6, d2) - 1.0) < 1e-12 && fabs(d2 - 1.0) < 1e-12);
+    CHECK(fabs(eucdist_toroidal(0, 0, 3, 5, 4, 6, d2) - sqrt(2.0)) < 1e-12 && fabs(d2 - 2.0) < 1e-12);
+
+    CHECK(fabs(rectdist_toroidal(0, 0, 3, 5, 4, 6, d2) - 1.0) < 1e-12 && fabs(d2 - 2.0) < 1e-12);
+    CHECK(fabs(rectdist_toroidal(0, 0, 2, 3, 4, 6, d2) - 3.0) < 1e-12 && fabs(d2 - 13.0) < 1e-12);
+
+    // 4x6 HEXA toroidal: every cell must have exactly 6 unit neighbors
+    for (int y = 0; y < 4; ++y)
+    {
+        for (int x = 0; x < 6; ++x)
+        {
+            int count = 0;
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 6; ++j)
+                {
+                    if (i == y && j == x) continue;
+                    double d = eucdist_hexa_toroidal(y, x, i, j, 4, 6, d2);
+                    double d_rev = eucdist_hexa_toroidal(i, j, y, x, 4, 6, d2);
+                    CHECK(fabs(d - d_rev) < 1e-12);
+                    if (d <= 1.0 + 1e-9)
+                    {
+                        CHECK(fabs(d - 1.0) < 1e-12);
+                        ++count;
+                    }
+                }
+            }
+            CHECK(count == 6);
+        }
+    }
+}
+
+template<class SOM>
+static void test_toroidal_som_behavior()
+{
+    // odd-height toroidal HEXA is rejected
+    string err;
+    try { SOM bad(5, 6, 2, som::HEXA, 0, 0, true); }
+    catch (const std::invalid_argument& e) { err = e.what(); }
+    CHECK(err.find("even number of rows") != string::npos);
+
+    // 1-row toroidal HEXA is allowed
+    SOM row1(1, 4, 2, som::HEXA, 0, 0, true);
+    CHECK(row1.isToroidal());
+
+    // topographicError wraps across opposite edges for RECT, CIRC, HEXA
+    {
+        SOM s(4, 6, 2, som::RECT, 0, 0, true);
+        CHECK(s.isToroidal());
+        size_t b[3] = {0, 0, 0};            // (0,0)
+        size_t sec[3] = {5, 18, 23};        // (0,5), (3,0), (3,5): all RECT neighbors on 4x6 torus
+        CHECK(s.topographicError(b, sec, 3) == 0.0);
+
+        SOM sp(4, 6, 2, som::RECT, 0, 0, false);
+        CHECK(!sp.isToroidal());
+        CHECK(sp.topographicError(b, sec, 3) == 1.0);
+    }
+    {
+        SOM s(4, 6, 2, som::CIRC, 0, 0, true);
+        size_t b[2] = {0, 0};
+        size_t sec_adj[2] = {5, 18};        // (0,5), (3,0) -> distance 1
+        size_t sec_diag[1] = {23};          // (3,5) -> sqrt(2) > 1
+        CHECK(s.topographicError(b, sec_adj, 2) == 0.0);
+        CHECK(s.topographicError(b, sec_diag, 1) == 1.0);
+    }
+    {
+        SOM s(4, 6, 2, som::HEXA, 0, 0, true);
+        // (0,0) wraps vertically to row 3 (odd): (3,5) has x=5.5 -> dx=0.5, dy=1 -> dist=1
+        // (3,0) has x=0.5 -> dx=0.5, dy=1 -> dist=1
+        size_t b[2] = {0, 0};
+        size_t sec[2] = {3 * 6 + 5, 3 * 6 + 0};
+        CHECK(s.topographicError(b, sec, 2) == 0.0);
+    }
+}
+
+static void test_toroidal_online_update_wraps()
+{
+    write_file("test_tor.txt", "a 0:1 1:2\n");
+    dataset d("test_tor.txt");
+
+    // 4x6 RECT toroidal: winner is (0, 0), radius=0.5 -> cutoff=1.5 -> wraps to (0,5), (3,0), (3,5)
+    som::Som s(4, 6, 2, som::RECT, 0, 0, true);
+    for (size_t k = 0; k < 24; ++k)
+    {
+        s._codebookptr()[2 * k] = 5.0;
+        s._codebookptr()[2 * k + 1] = 5.0;
+    }
+    s._codebookptr()[0] = 1.0;
+    s._codebookptr()[1] = 1.0;
+
+    const double radius = 0.5, stdc = 1.0, alpha = 0.5;
+    s.train(d, 1, radius, alpha, radius, alpha, stdc);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        for (int j = 0; j < 6; ++j)
+        {
+            double d2 = 0.;
+            double dist = rectdist_toroidal(0, 0, i, j, 4, 6, d2);
+            const size_t k = i * 6 + j;
+            const double init0 = (k == 0) ? 1.0 : 5.0;
+            const double init1 = (k == 0) ? 1.0 : 5.0;
+            double exp0 = init0, exp1 = init1;
+            if (dist <= radius + 1.0)
+            {
+                const double w = alpha * exp(-d2 / (2.0 * radius * stdc * radius * stdc));
+                exp0 += w * (1.0 - init0);
+                exp1 += w * (2.0 - init1);
+            }
+            CHECK(fabs(s._codebookptr()[2 * k] - exp0) < 1e-12);
+            CHECK(fabs(s._codebookptr()[2 * k + 1] - exp1) < 1e-12);
+        }
+    }
+
+    // Also verify full-grid wrap (large radius >= H, W) does not double-update any unit
+    som::Som s2(4, 4, 2, som::RECT, 0, 0, true);
+    for (size_t k = 0; k < 16; ++k)
+    {
+        s2._codebookptr()[2 * k] = 5.0;
+        s2._codebookptr()[2 * k + 1] = 5.0;
+    }
+    s2._codebookptr()[0] = 1.0;
+    s2._codebookptr()[1] = 1.0;
+    s2.train(d, 1, 5.0, alpha, 5.0, alpha, stdc);
+    for (int i = 0; i < 4; ++i)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            double d2 = 0.;
+            rectdist_toroidal(0, 0, i, j, 4, 4, d2);
+            const size_t k = i * 4 + j;
+            const double init0 = (k == 0) ? 1.0 : 5.0;
+            const double init1 = (k == 0) ? 1.0 : 5.0;
+            const double w = alpha * exp(-d2 / (2.0 * 5.0 * stdc * 5.0 * stdc));
+            CHECK(fabs(s2._codebookptr()[2 * k] - (init0 + w * (1.0 - init0))) < 1e-12);
+            CHECK(fabs(s2._codebookptr()[2 * k + 1] - (init1 + w * (2.0 - init1))) < 1e-12);
+        }
+    }
+
+    remove("test_tor.txt");
+}
+
 /////////////////////////////// off-support mass ///////////////////////////////
 
 template<class SOM>
@@ -370,6 +519,10 @@ int main()
     test_normalize();
     test_init_from_data<som::Som>();
     test_init_from_data<som::BSom>();
+    test_toroidal_distances();
+    test_toroidal_som_behavior<som::Som>();
+    test_toroidal_som_behavior<som::BSom>();
+    test_toroidal_online_update_wraps();
     test_offsupport_mass<som::Som>();
     test_offsupport_mass<som::BSom>();
 

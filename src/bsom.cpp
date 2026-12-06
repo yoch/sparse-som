@@ -1,5 +1,7 @@
 #include "som.h"
 
+#include <stdexcept>
+
 #include <random>
 #include <ctime>
 #include <cassert>
@@ -29,14 +31,18 @@ using namespace som;
 //size_t SKIPPED = 0;
 
 
-BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
+BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed, bool toroidal) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
+    m_toroidal(toroidal),
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
+    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
     setTopology(topo);
 
     codebook = new float[h*w*d];
@@ -44,8 +50,9 @@ BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long s
     init();
 }
 
-BSom::BSom(const std::string& filename, topology topo, int verbose, long long seed) :
+BSom::BSom(const std::string& filename, topology topo, int verbose, long long seed, bool toroidal) :
     m_topo(topo),
+    m_toroidal(toroidal),
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
@@ -76,6 +83,9 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
     m_height = h;
     m_width = w;
     m_dim = d;
+    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
 
     if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(float) / (m_height * m_width))
         throw "codebook too large in " + filename;
@@ -175,7 +185,7 @@ void BSom::update(const CSR& data, const float radius, const float stdCoef, size
 
             double d2;
 
-            if (fdist(y, x, i, j, d2) > radius+1)
+            if (gridDist(y, x, i, j, d2) > radius+1)
                 continue;
 
             const float h = neighborhood(d2, radius, stdCoef);
@@ -220,7 +230,7 @@ double BSom::topographicError(size_t * const bmus, size_t * const second, size_t
                   x0 = bmus[k] % m_width,
                   y1 = second[k] / m_width,
                   x1 = second[k] % m_width;
-        if (fdist(y0, x0, y1, x1, d2) > 1)
+        if (gridDist(y0, x0, y1, x1, d2) > 1)
         {
             errors++;
         }
