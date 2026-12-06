@@ -924,6 +924,29 @@ def test_close_candidates_ranked_exactly(cls):
     assert som.quantization_error == 0.0
 
 
+# the prototype mass outside the row's columns, w2 minus the squares on them,
+# cancels when most of the mass is on the row's columns: (big, step) vs (big, 0)
+OFF_SUPPORT_CASES = [(1e8, 1.0), (1.0, 2.0 ** -28)]
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', OFF_SUPPORT_CASES)
+def test_off_support_mass_ranks_exact_match_first(cls, big, step):
+    som = _make(cls, [[[big, step], [big, 0.0]]])
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    np.testing.assert_array_equal(som.bmus(X, qt_error=True), [[0, 1]])
+    assert som.quantization_error == 0.0
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', OFF_SUPPORT_CASES)
+def test_off_support_mass_in_quantization_error(cls, big, step):
+    som = _make(cls, [[[big, step]]])
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    som.bmus(X, qt_error=True)
+    assert som.quantization_error == step
+
+
 def test_umatrix_bounded_memory():
     import tracemalloc
     som = BSom(24, 24, 4096, seed=0)
