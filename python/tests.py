@@ -1022,3 +1022,17 @@ def test_classifier_reads_at_most_one_extra_label():
     with pytest.raises(ValueError, match='more than 5 labels for 5 samples'):
         SomClassifier(BSom, 2, 2).fit(X, labels())
     assert len(consumed) == 6
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', [(1e8, 1.0), (1.0, 2.0 ** -28)])
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_activation_map_off_support_mass(cls, big, step, sklearn, monkeypatch):
+    # w2 minus the squares on the row's columns cancels: summed directly
+    from sparse_som import som as som_module
+    if not sklearn:
+        monkeypatch.setattr(som_module, 'HAS_SKLEARN', False)
+    som = cls(1, 2, 2)
+    som.codebook = np.array([[[big, step], [big, 0.0]]])
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    np.testing.assert_array_equal(som.activation_map(X).ravel(), [step, 0.0])

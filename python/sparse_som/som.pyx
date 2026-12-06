@@ -239,6 +239,11 @@ def _direct_sqdist(codebook, w2, X, units, rows):
     `rows` of the canonical CSR matrix X (pairwise): the sum, over the row's
     columns, of (x_j - w_j)^2, plus the unit's mass outside those columns.
     Unlike the identity, it cancels no large terms on the row's columns.
+
+    The mass outside is w2 minus the squares on the row's columns, within
+    E = (dim + nnz + 1) eps w2 of the exact value; when it is not above
+    2^26 E (most of the mass on the row's columns), it is summed directly,
+    as in the native code.
     """
     starts = X.indptr[rows]
     lengths = X.indptr[rows + 1] - starts
@@ -248,7 +253,14 @@ def _direct_sqdist(codebook, w2, X, units, rows):
     e = X.data[elem].astype(np.float64) - w
     nz = np.bincount(pair, e * e, minlength=len(rows))
     wnz = np.bincount(pair, w * w, minlength=len(rows))
-    return nz + np.maximum(w2[units] - wnz, 0)
+    wu2 = w2[units]
+    off = wu2 - wnz
+    bound = 2. ** 26 * (codebook.shape[1] + lengths + 1) * np.finfo(np.float64).eps * wu2
+    for p in np.flatnonzero(~(off > bound)):
+        wp = codebook[units[p]].astype(np.float64)
+        wp[X.indices[starts[p]:starts[p] + lengths[p]]] = 0
+        off[p] = np.dot(wp, wp)
+    return nz + off
 
 
 def _activation_map(codebook, data, dtype):
