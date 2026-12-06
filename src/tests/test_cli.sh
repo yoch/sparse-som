@@ -1,0 +1,56 @@
+#!/bin/sh
+# CLI checks: invalid options and inputs end with an error message, not a crash.
+# usage: test_cli.sh BUILDDIR
+set -u
+B=$(cd "$1" && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+cd "$T"
+fails=0
+
+# expect_error "message part" command...
+# Returns 1 on failure, as the caller may run in a subshell (end of a pipe):
+# callers count failures with `|| fails=$((fails+1))`.
+expect_error() {
+    msg=$1; shift
+    if "$@" >out.txt 2>&1; then
+        echo "FAIL (exit 0): $*"; return 1
+    elif ! grep -q -- "$msg" out.txt; then
+        echo "FAIL (no '$msg'): $*"; cat out.txt; return 1
+    fi
+}
+check() { "$@" || fails=$((fails+1)); }
+
+printf 'a 0:1 1:2 2:3\r\nb\t0:2\t1:1\r\n' > in.txt
+printf '1 1 1\n\000\000\000\077' > small.bin
+printf '2 2 3\nabcd' > truncated.bin
+
+for cli in sparse-som sparse-bsom; do
+    "$B/$cli" -i in.txt -y 2 -x 2 -o cb.bin >out.txt 2>&1 || { echo "FAIL: $cli on CRLF input"; cat out.txt; fails=$((fails+1)); }
+    check expect_error "codebook dimension 1" "$B/$cli" -i in.txt -l small.bin
+    check expect_error "smaller than the number of columns" "$B/$cli" -i in.txt -y 2 -x 2 -d 2
+    check expect_error "invalid option -n" "$B/$cli" -i in.txt -y 2 -x 2 -n 5
+    check expect_error "invalid option -x" "$B/$cli" -i in.txt -y 2 -x 0
+    check expect_error "invalid option -R" "$B/$cli" -i in.txt -y 2 -x 2 -R -1
+    check expect_error "incomplete codebook" "$B/$cli" -i in.txt -l truncated.bin
+    # codebooks read from a pipe (no seeking)
+    # no training (sparse-bsom), or a negligible one (sparse-som always trains,
+    # in a random order): the output is the loaded codebook
+    if [ $cli = sparse-som ]; then keep="-a 1e-30 -A 1e-31"; else keep="-T 0"; fi
+    cat cb.bin | "$B/$cli" -i in.txt -l /dev/stdin $keep -o piped.bin >out.txt 2>&1 \
+        || { echo "FAIL: $cli loading a codebook from a pipe"; cat out.txt; fails=$((fails+1)); }
+    "$B/$cli" -i in.txt -l cb.bin $keep -o direct.bin >/dev/null 2>&1
+    cmp -s piped.bin direct.bin \
+        || { echo "FAIL: $cli piped codebook differs from the file one"; fails=$((fails+1)); }
+    cat truncated.bin | expect_error "incomplete codebook" "$B/$cli" -i in.txt -l /dev/stdin \
+        || fails=$((fails+1))
+    printf '100000 100000 100000\nabcd' | expect_error "incomplete codebook" "$B/$cli" -i in.txt -l /dev/stdin \
+        || fails=$((fails+1))
+    check expect_error "bad header" "$B/$cli" -i in.txt -l in.txt
+done
+
+if [ $fails -ne 0 ]; then
+    echo "$fails CLI check(s) failed"
+    exit 1
+fi
+echo "all CLI tests passed"

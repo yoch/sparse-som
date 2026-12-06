@@ -11,24 +11,44 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.numpy }}
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.numpy }}${{ format('{0}', matrix.openmp) == '0' && ' / no OpenMP' || '' }}
     runs-on: ${{ matrix.os }}
-    # No macOS (OpenMP, #3) nor Windows (MSVC OpenMP 2.0, #11) until they build.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         numpy: ["numpy"]
+        openmp: ["1"]
         include:
+          # setup-python has no Python 3.9 for the newer ubuntu-latest images
+          - os: ubuntu-24.04
+            python: "3.9"
+            numpy: "numpy"
           - os: ubuntu-latest
             python: "3.12"
             numpy: "numpy<2"
+          # sequential build, as with a compiler without OpenMP
+          - os: ubuntu-latest
+            python: "3.13"
+            numpy: "numpy"
+            openmp: "0"
+          # Apple clang, with Homebrew's libomp (#3)
+          - os: macos-latest
+            python: "3.13"
+            numpy: "numpy"
+          # MSVC, OpenMP 2.0 (#11)
+          - os: windows-latest
+            python: "3.13"
+            numpy: "numpy"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - name: Install libomp (macOS)
+        if: runner.os == 'macOS'
+        run: brew install libomp
       # Install from the sdist, in an isolated build: this checks MANIFEST.in
       # and the build requirements of pyproject.toml as well.
       - name: Build the sdist
@@ -37,6 +57,8 @@ jobs:
           python -m build --sdist --outdir dist python
       - name: Install the sdist
         shell: bash
+        env:
+          SPARSE_SOM_OPENMP: ${{ matrix.openmp || '1' }}
         run: python -m pip install "${{ matrix.numpy }}" scipy scikit-learn pytest dist/*.tar.gz
       # Run outside the checkout, so that the installed (compiled) package is
       # imported, not python/sparse_som.
@@ -44,6 +66,35 @@ jobs:
         working-directory: ${{ runner.temp }}
         shell: bash
         run: python -W error::SyntaxWarning -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
+      # the build falls back to sequential code silently when OpenMP is missing
+      - name: Check the OpenMP build
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          SPARSE_SOM_OPENMP: ${{ matrix.openmp || '1' }}
+        run: python -c "import os, sparse_som.som as m; e = os.environ['SPARSE_SOM_OPENMP'] != '0'; print('OpenMP:', m._HAS_OPENMP); assert m._HAS_OPENMP == e, e"
+
+  native:
+    name: native (C++ library and CLI) / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install libomp (macOS)
+        if: runner.os == 'macOS'
+        run: brew install libomp
+      - name: Check the OpenMP flags
+        run: |
+          flags=$(sh src/openmp-flags.sh g++)
+          echo "OpenMP flags: $flags"
+          case "$flags" in *fopenmp*) ;; *) exit 1 ;; esac
+      - name: Build the CLI tools
+        run: make -C src all
+      - name: Native tests
+        run: make -C src test
 
   docs:
     name: docs (as on Read the Docs)

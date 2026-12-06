@@ -16,7 +16,7 @@ which is much faster than the classical one on very sparse datasets
 - Highly optimized for sparse data (LIBSVM format).
 - Support both online and batch SOM algorithms.
 - Parallel batch implementation (OpenMP).
-- OS independent.
+- Linux, macOS and Windows (Python package).
 - [Python](https://pypi.org/project/sparse-som/) support.
 
 ## Build
@@ -25,7 +25,10 @@ The simplest way to build the cli tools from the main directory : `cd src && mak
 After the compilation terminates, the resulting executables may be found in the `build` directory.
 
 GCC is recommended, but you can use another compiler if you want. C++11 support is required.
-OpenMP support is required to take advantage of parallelism (sparse-bsom).
+OpenMP support is required to take advantage of parallelism (sparse-bsom): the Makefiles detect
+it (`-fopenmp`, or Apple clang with Homebrew's `libomp` on macOS: `brew install libomp`), and build
+sequential code without it. Set `OMPFLAGS` to override, e.g. `make all OMPFLAGS=-fopenmp`.
+The CLI tools need a POSIX system (Linux, macOS); the Python package also builds on Windows (MSVC).
 
 
 ## Install
@@ -37,6 +40,7 @@ No install required.
 #### Python
 
 To install the python version, simply run `pip install sparse-som`.
+It is built from source: see the Python package's README for the compiler and OpenMP requirements.
 
 
 ## Usage
@@ -107,6 +111,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from sklearn.datasets import load_digits
 from sklearn.metrics import classification_report
+from sklearn.model_selection import train_test_split
 from sparse_som import *
 
 # Load some dataset
@@ -137,16 +142,26 @@ bmus = som.bmus(X)
 
 ################ Use classifier ################
 
+# hold out a test set: the calibration labels must not be used to evaluate
+X_train, X_test, y_train, y_test = train_test_split(
+    X, dataset.target, test_size=0.3, stratify=dataset.target, random_state=0)
+
 # setup SOM classifier (using batch SOM)
 cls = SomClassifier(BSom, H, W, N)
 
-# train SOM, do calibration and predict labels
-y = cls.fit_predict(X, labels=dataset.target)
+# train SOM and do calibration (one label per training row)
+cls.fit(X_train, labels=y_train)
 
 print('Quantization Error: %2.4f' % cls.quant_error)
 print('Topographic  Error: %2.4f' % cls.topog_error)
+
+# per-unit calibration purity on the training data (not a predictive score)
+print('Mean unit purity: %2.4f' % cls.get_precision()[cls.histogram() > 0].mean())
+
+# predictive quality, on held-out data (unit without label -> -1)
+y_pred = cls.predict(X_test, unkown=-1)
 print('='*50)
-print(classification_report(dataset.target, y))
+print(classification_report(y_test, y_pred, zero_division=0))
 ```
 
 Other examples are available in the `python/examples` directory.
@@ -168,6 +183,11 @@ Input files must be at LIBSVM format.
 ```
 
 Each line contains an instance and is ended by a '\n' character. The pair `<index>:<value>` gives a feature (attribute) value: `<index>` is an integer starting from 0 and `<value>` is a real number. Indices must be in ASCENDING order. Labels in the file are only used for network calibration. If they are unknown, just fill the first column with any numbers.
+
+
+#### Numerical precision
+
+Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` uses the fast formula only: with large norms, distances of close units and distances near 0 are approximate. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
 
 
 ### Python documentation

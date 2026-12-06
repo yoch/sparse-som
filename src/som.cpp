@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cassert>
 #include <sstream>
+#include <cstdint>
 
 #if defined(_OPENMP)
     #include <omp.h>
@@ -32,17 +33,18 @@ size_t NBSTABLES = 0;
 #define SQRT2 1.4142135623730951
 
 
-#define BUFSIZE 16777216
-// IO buffer (64 Mo)
+// IO buffer for writing (64 Mo by default, see SOM_IO_BUFSIZE in som.h)
+#define BUFSIZE ((size_t) SOM_IO_BUFSIZE)
 static float iobuf[BUFSIZE];
 
 
-Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose) :
+Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -52,9 +54,10 @@ Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose) :
     init();
 }
 
-Som::Som(const std::string& filename, topology topo, int verbose) :
+Som::Som(const std::string& filename, topology topo, int verbose, long long seed) :
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -74,25 +77,23 @@ Som::Som(const std::string& filename, topology topo, int verbose) :
     getline(myfile, header);
 
     istringstream iss(header);
-    iss >> m_height >> m_width >> m_dim;
+    long long h = 0, w = 0, d = 0;
+    iss >> h >> w >> d;
 
-    if (iss.fail())
+    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
         throw "bad header in " + filename;
+
+    m_height = h;
+    m_width = w;
+    m_dim = d;
+
+    if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(double) / (m_height * m_width))
+        throw "codebook too large in " + filename;
 
     const size_t sz = m_height * m_width * m_dim;
 
-    // allocate memory
-    codebook = new double[sz];
-
-    for (size_t k=0; k < sz; k+=BUFSIZE)
-    {
-        size_t toread = min<size_t>(BUFSIZE, sz - k);
-        myfile.read((char*)iobuf, sz * sizeof(*iobuf));
-        copy(iobuf, iobuf + toread, codebook + k);
-    }
-
-    if (myfile.fail())
-        throw "bad header in " + filename;
+    // the codebook is stored as float32 values
+    codebook = read_codebook_values<double>(myfile, sz, filename);
 
     myfile.close();
 
@@ -167,22 +168,14 @@ static inline void partial_update(const float * const vsp, const int * const ind
 
 void Som::init()
 {
-    unsigned seed = time(NULL);
-#pragma omp parallel firstprivate(seed)
-  {
-#if defined(_OPENMP)
-	// set an unique seed for each thread
-    seed += omp_get_thread_num();
-#endif
-    default_random_engine rng(seed);
+    // sequential, so that a given seed gives the same codebook whatever the
+    // number of threads
     uniform_real_distribution<float> dist(0., 1.);
-
-#pragma omp for
-    for (idx_t k=0; k < m_height*m_width*m_dim; ++k)
+    const size_t sz = m_height * m_width * m_dim;
+    for (size_t k=0; k < sz; ++k)
     {
-        codebook[k] = dist(rng);
+        codebook[k] = dist(m_rng);
     }
-  }
 }
 
 void Som::stabilize(size_t k)
@@ -209,26 +202,6 @@ size_t Som::getBmu(const CSR& data, const size_t n, double& dStar) const
     size_t idx = 0;
     dStar = DBL_MAX;
 
-/*
-
-    struct bmu
-    {
-        bmu(size_t i, double d) :
-            idx(i), dst(d) {}
-        size_t idx;
-        double dst;
-    };
-
-    bmu mini = bmu(-1, DBL_MAX);
-
-#pragma omp declare \
-    reduction(BMU : bmu : omp_out = omp_in.dst <= omp_out.dst ? omp_in : omp_out) \
-    initializer (omp_priv(omp_orig))
-
-#pragma omp parallel for \
-    reduction(BMU:mini) \
-    schedule(static,1)
-*/
 
     for (size_t k=0; k < m_height*m_width; ++k)
     {
@@ -251,13 +224,17 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
 {
     const int x = kStar % m_width;
     const int y = kStar / m_width;
-    const int r = radius;
-    const int startI = max(0,y-r),
-              stopI = min((int)m_height-1,y+r),
-              startJ = max(0,x-r),
-              stopJ = min((int)m_width-1,x+r);
-    const double gamma = -1. / (2 * squared(radius * stdCoeff));
-
+    // bounding box of the cutoff (topology distance <= radius + 1), the same
+    // set of units as the batch update; HEXA rows are HEX_H apart and shifted
+    // by up to half a cell
+    const double cutoff = radius + 1;
+    const bool hexa = (m_topo == HEXA);
+    const int ri = min<double>(m_height, floor(hexa ? cutoff / HEX_H : cutoff)),
+              rj = min<double>(m_width, floor(hexa ? cutoff + 0.5 : cutoff));
+    const int startI = max(0,y-ri),
+              stopI = min((int)m_height-1,y+ri),
+              startJ = max(0,x-rj),
+              stopJ = min((int)m_width-1,x+rj);
     const int ind = data.indptr[n];
     const int vsz = data.indptr[n+1] - ind;
     const float * const vsp = &data.data[ind];
@@ -276,9 +253,24 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
                 continue;
 
             const size_t idx = i * m_width + j;
-            const double neighborhood = exp(gamma * d2);
-            const double a = alpha * neighborhood;
-            const double b = 1. - a; // beware, if b==0 then calculus goes wrong
+            const double h = neighborhood(d2, radius, stdCoeff);
+            if (h == 0.)
+                continue;
+
+            const double a = alpha * h;
+            const double b = 1. - a;
+
+            if (b == 0.)
+            {
+                // w_{t+1} = v exactly; the scaled update would divide by zero
+                double * const w = codebook + idx * m_dim;
+                fill_n(w, m_dim, 0.);
+                for (int it=0; it < vsz; ++it)
+                    w[vind[it]] = vsp[it];
+                w_coeff[idx] = 1.;
+                squared_sum[idx] = data._sqsum[n];
+                continue;
+            }
 
             // calculate and store {w_{t+1}}^2
             squared_sum[idx] = squared(b) * squared_sum[idx] +
@@ -299,77 +291,7 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
 
 void Som::getBmus(const CSR& data, size_t * const bmus, double * const dsts, size_t * const second, bool correct) const
 {
-    assert(data._sqsum != NULL || !correct);
-
-    double * sdsts = NULL;
-
-    fill_n(bmus, data.nrows, 0);
-    fill_n(dsts, data.nrows, DBL_MAX);
-
-    if (second)
-    {
-        sdsts = new double[data.nrows];
-        fill_n(second, data.nrows, 0);
-        fill_n(sdsts, data.nrows, DBL_MAX);
-    }
-
-    for (size_t k=0; k < m_height * m_width; ++k)
-    {
-        const double * const w = codebook + k * m_dim;
-
-        // precompute {w_k}^2
-        const double w2 = squared(w, m_dim);
-
-// ensure that two threads don't access shared data (at i index) at a time
-#pragma omp parallel for // shared(data,k,w2)
-
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            const int ind = data.indptr[i];
-            const int vsz = data.indptr[i+1] - ind;
-            const float * const vsp = &data.data[ind];
-            const int * const vind = &data.indices[ind];
-
-            // pseudo squared distance, d_i = d_i + X_i^2
-            const float dst = w2 - 2 * prod(vsp, vind, vsz, w);
-
-            if (!second)
-            {
-                if (dst < dsts[i])
-                {
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-            }
-            else // second!=NULL
-            {
-                if (dst < dsts[i])
-                {
-                    second[i] = bmus[i];
-                    sdsts[i] = dsts[i];
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-                else if (dst < sdsts[i])
-                {
-                    second[i] = k;
-                    sdsts[i] = dst;
-                }
-            }
-        }
-    }
-
-    if (correct)
-    {
-#pragma omp parallel for
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            dsts[i] = max(0., dsts[i] + data._sqsum[i]);
-        }
-    }
-
-    if (sdsts)
-        delete [] sdsts;
+    find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
 }
 
 void Som::train(const CSR& data, size_t tmax,
@@ -397,7 +319,7 @@ void Som::train(const CSR& data, size_t tmax,
 
 #pragma omp parallel for
     // Init w^2 before training
-    for (idx_t k=0; k < m_height * m_width; ++k)
+    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
     {
         squared_sum[k] = squared(codebook + k * m_dim, m_dim);
     }
@@ -406,9 +328,8 @@ void Som::train(const CSR& data, size_t tmax,
     fill_n(w_coeff, m_height * m_width, 1.);
 
     double Qe = 0;
-    const size_t percent = tmax / 100;
+    const size_t percent = max<size_t>(1, tmax / 100);
 
-    default_random_engine rng(time(NULL));
     uniform_int_distribution<size_t> uidist(0, data.nrows-1);
 
     for (size_t t=1; t <= tmax; ++t)
@@ -436,7 +357,7 @@ void Som::train(const CSR& data, size_t tmax,
             break;
         }
 
-        const size_t k = uidist(rng);
+        const size_t k = uidist(m_rng);
 
         // Get the best match unit
         double dStar;
@@ -464,7 +385,7 @@ void Som::train(const CSR& data, size_t tmax,
 #pragma omp parallel for \
     schedule(static,1)
 
-    for (idx_t k=0; k < m_height * m_width; ++k)
+    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
     {
         stabilize(k);
     }
@@ -496,7 +417,7 @@ double Som::topographicError(size_t * const bmus, size_t * const second, size_t 
     size_t errors = 0;
 
 #pragma omp parallel for reduction(+: errors)
-    for (size_t k=0; k<n; ++k)
+    for (idx_t k=0; k < (idx_t) n; ++k)
     {
         double d2;
         const int y0 = bmus[k] / m_width,

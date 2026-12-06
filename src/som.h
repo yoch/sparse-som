@@ -8,7 +8,13 @@
 #include <string>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
+#include <algorithm>
 #include <chrono>
+#include <random>
+#include <atomic>
+#include <istream>
+#include <type_traits>
 
 // helper
 template<class T>
@@ -23,6 +29,28 @@ inline double get_wall_time()
 }
 
 
+/*
+ * Grid geometry (shared by both engines, by the topographic error and,
+ * in Python, by the U-matrix).
+ *
+ * Units are addressed by (row, column) = (y, x), with k = y * width + x.
+ * Each distance function returns the distance used for the neighborhood
+ * cutoff and the topographic error, and stores in d2 the squared distance
+ * used by the Gaussian neighborhood weight.
+ *
+ * - CIRC: Euclidean distance on the square grid; the 4 orthogonal cells are
+ *   at distance 1.
+ * - RECT: Chebyshev distance on the square grid (cutoff), so the 8 cells
+ *   around a unit are at distance 1; d2 is still the Euclidean squared
+ *   distance (diagonal cells weigh exp(-2 / (2 sigma^2))).
+ * - HEXA: staggered rows ("odd-r" offset layout): odd rows are shifted half
+ *   a cell to the right and rows are sqrt(3)/2 apart, so every interior unit
+ *   has 6 neighbors at distance exactly 1: (y, x-1), (y, x+1), and in rows
+ *   y-1 and y+1 the columns x-1 and x for an even row y, x and x+1 for an
+ *   odd row y. Euclidean distance in those coordinates is used for both the
+ *   cutoff and the weight.
+ */
+
 #define HEX_H 0.8660254037844386
 
 inline double eucdist (int y, int x, int i, int j, double & d2)
@@ -33,8 +61,9 @@ inline double eucdist (int y, int x, int i, int j, double & d2)
 
 inline double eucdist_hexa(int y, int x, int i, int j, double & d2)
 {
-    double x6 = (x&1) ? 0.5 + x : x;
-    double j6 = (j&1) ? 0.5 + j : j;
+    // odd rows are shifted by half a cell to the right
+    const double x6 = x + 0.5 * (y & 1);
+    const double j6 = j + 0.5 * (i & 1);
     d2 = squared((i-y)*HEX_H) + squared(j6-x6);
     return std::sqrt(d2);
 }
@@ -43,6 +72,252 @@ inline double rectdist(int y, int x, int i, int j, double & d2)
 {
     d2 = squared(i-y) + squared(j-x); // regular d^2
     return std::max(std::abs(i-y),std::abs(j-x));
+}
+
+/*
+ * Gaussian neighborhood weight h = exp(-d2 / (2 sigma^2)), with
+ * sigma = radius * stdCoeff.
+ * When sigma is zero (radius 0 or stdCoeff 0), the limit is used: the winner
+ * (d2 == 0) has weight 1 and every other unit has weight 0.
+ */
+inline double neighborhood(double d2, double radius, double stdCoeff)
+{
+    const double sigma = radius * stdCoeff;
+    const double twoSigma2 = 2. * sigma * sigma;  // may underflow to 0 for a tiny sigma
+    if (!(twoSigma2 > 0.))
+        return d2 == 0. ? 1. : 0.;
+    return std::exp(-d2 / twoSigma2);
+}
+
+
+// IO block size, in number of float32 values (overridable for tests)
+#ifndef SOM_IO_BUFSIZE
+#define SOM_IO_BUFSIZE 16777216
+#endif
+
+/*
+ * Read the sz float32 values of a binary codebook from `in` into a new T[sz].
+ * For a regular file, its size is checked before allocating; for a stream of
+ * unknown size (e.g. a pipe), memory grows with the values actually read.
+ * Throws "incomplete codebook in <filename>" if the data ends early.
+ */
+template<class T>
+T * read_codebook_values(std::istream& in, size_t sz, const std::string& filename)
+{
+    const std::string incomplete = "incomplete codebook in " + filename;
+    const std::streampos start = in.tellg();
+    bool sized = false;
+    if (start != std::streampos(-1))
+    {
+        in.seekg(0, std::ios::end);
+        const std::streampos stop = in.tellg();
+        if (in && stop != std::streampos(-1))
+        {
+            sized = true;
+            if (stop < start || (unsigned long long) (stop - start) < sz * sizeof(float))
+                throw incomplete;
+        }
+        in.clear();
+        in.seekg(start);
+    }
+
+    // a file of known size is read straight into the result; a stream of
+    // unknown size into a result that grows (by half) with what is read, so
+    // that a bogus header allocates no more than the data that is there
+    size_t cap = sized ? sz : std::min<size_t>(SOM_IO_BUFSIZE, sz);
+    T * out = new T[cap];
+    // float32 values for another T go through a small conversion buffer
+    const size_t chunk = std::is_same<T, float>::value ? SOM_IO_BUFSIZE
+                         : std::min<size_t>(SOM_IO_BUFSIZE, 65536);
+    std::vector<float> buf(std::is_same<T, float>::value ? 0 : std::min(chunk, sz));
+    for (size_t k=0; k < sz; )
+    {
+        if (k == cap)
+        {
+            const size_t newcap = std::min(sz, cap + std::max<size_t>(cap / 2, 1));
+            T * const grown = new T[newcap];
+            std::copy(out, out + k, grown);
+            delete [] out;
+            out = grown;
+            cap = newcap;
+        }
+        const size_t toread = std::min(chunk, cap - k);
+        char * const dst = buf.empty() ? (char*) (out + k) : (char*) buf.data();
+        in.read(dst, toread * sizeof(float));
+        if ((size_t) in.gcount() != toread * sizeof(float))
+        {
+            delete [] out;
+            throw incomplete;
+        }
+        if (!buf.empty())
+            std::copy(buf.begin(), buf.begin() + toread, out + k);
+        k += toread;
+    }
+    return out;
+}
+
+
+/*
+ * Seed of a map's random generator: `seed` itself when it is non-negative,
+ * otherwise a fresh seed (random device, clock and a process-wide counter, so
+ * that maps created at the same time differ).
+ */
+inline unsigned long long make_seed(long long seed)
+{
+    if (seed >= 0)
+        return (unsigned long long) seed;
+    static std::atomic<unsigned long long> counter(0);
+    unsigned long long s = (unsigned long long)
+        std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    try
+    {
+        std::random_device rd;
+        s ^= ((unsigned long long) rd() << 32) ^ rd();
+    }
+    catch (...)
+    {}
+    return s + 0x9E3779B97F4A7C15ULL * ++counter;
+}
+
+
+
+/*
+ * Squared distance between the sparse row (vsp, vind, vsz), with sorted
+ * distinct indices, and the dense prototype w, whose squared norm is w2:
+ * the sum over the row's columns of (x_j - w_j)^2, plus the prototype mass
+ * outside them (w2 minus the squares of w on the row's columns). Unlike
+ * w2 - 2 x.w + x2, it cancels no large terms on the row's columns: an exact
+ * match gives 0 whatever the norms.
+ */
+template<class T>
+inline double sparse_sqdist(const float * const vsp, const int * const vind, const size_t vsz,
+                            const T * const w, const double w2)
+{
+    double nz = 0., wnz = 0.;
+    for (size_t j=0; j < vsz; ++j)
+    {
+        const double wj = w[vind[j]];
+        const double e = vsp[j] - wj;
+        nz += e * e;
+        wnz += wj * wj;
+    }
+    return nz + std::max(0., w2 - wnz);
+}
+
+
+/*
+ * Best matching units of the rows of `data` among the nunits prototypes of
+ * `codebook` (nunits * dim values), and optionally the second best units.
+ *
+ * Units are first ranked with w2 - 2 x.w, in double precision (one pass over
+ * the codebook, the data being sparse). That score loses the absolute
+ * precision of large norms: when the best scores (or, with `second`, the
+ * second and third) are closer than its error bound, the row's units are
+ * ranked again with sparse_sqdist. dsts receives the squared distance to the
+ * best unit (sparse_sqdist), or if !correct that distance minus |x|^2.
+ */
+template<class T, class D>
+void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, const size_t dim,
+               size_t * const bmus, D * const dsts, size_t * const second, const bool correct)
+{
+    const size_t n = data.nrows;
+    std::vector<double> w2(nunits);
+    for (size_t k=0; k < nunits; ++k)
+    {
+        const T * const w = codebook + k * dim;
+        double sum = 0.;
+        for (size_t j=0; j < dim; ++j)
+            sum += (double) w[j] * w[j];
+        w2[k] = sum;
+    }
+
+    std::vector<double> s1(n, DBL_MAX), s2(n, DBL_MAX), s3(n, DBL_MAX);
+    std::vector<size_t> b2(n, 0), b3(n, 0);
+    std::fill_n(bmus, n, 0);
+
+    for (size_t k=0; k < nunits; ++k)
+    {
+        const T * const w = codebook + k * dim;
+        const double wk2 = w2[k];
+// each thread owns its rows
+#pragma omp parallel for
+        for (int i=0; i < data.nrows; ++i)
+        {
+            double xw = 0.;
+            for (int j=data.indptr[i]; j < data.indptr[i+1]; ++j)
+                xw += (double) data.data[j] * w[data.indices[j]];
+            const double s = wk2 - 2 * xw;
+            if (s < s1[i])
+            {
+                s3[i] = s2[i]; b3[i] = b2[i];
+                s2[i] = s1[i]; b2[i] = bmus[i];
+                s1[i] = s; bmus[i] = k;
+            }
+            else if (s < s2[i])
+            {
+                s3[i] = s2[i]; b3[i] = b2[i];
+                s2[i] = s; b2[i] = k;
+            }
+            else if (s < s3[i])
+            {
+                s3[i] = s; b3[i] = k;
+            }
+        }
+    }
+
+    // relative error bound of the scores: sums of at most dim + nnz terms
+    const double gamma = 4. * (dim + 4) * DBL_EPSILON;
+
+#pragma omp parallel for
+    for (int i=0; i < data.nrows; ++i)
+    {
+        const int ind = data.indptr[i];
+        const size_t vsz = data.indptr[i+1] - ind;
+        const float * const vsp = &data.data[ind];
+        const int * const vind = &data.indices[ind];
+
+        double x2 = 0.;
+        for (size_t j=0; j < vsz; ++j)
+            x2 += (double) vsp[j] * vsp[j];
+
+        // the score of unit k is within gamma * (2 w2[k] + x2) of its exact
+        // value w2[k] - 2 x.w_k: two scores closer than the sum of their
+        // bounds may be in the wrong order
+        const double e1 = gamma * (2 * w2[bmus[i]] + x2);
+        const double e2 = gamma * (2 * w2[b2[i]] + x2);
+        const double e3 = gamma * (2 * w2[b3[i]] + x2);
+        const bool tie1 = nunits > 1 && s2[i] - s1[i] <= e1 + e2;
+        const bool tie2 = second && nunits > 2 && s3[i] - s2[i] <= e2 + e3;
+
+        double d1;
+        if (tie1 || tie2)
+        {
+            d1 = DBL_MAX;
+            double d2 = DBL_MAX;
+            size_t k1 = 0, k2 = 0;
+            for (size_t k=0; k < nunits; ++k)
+            {
+                const double d = sparse_sqdist(vsp, vind, vsz, codebook + k * dim, w2[k]);
+                if (d < d1)
+                {
+                    d2 = d1; k2 = k1;
+                    d1 = d; k1 = k;
+                }
+                else if (d < d2)
+                {
+                    d2 = d; k2 = k;
+                }
+            }
+            bmus[i] = k1;
+            b2[i] = k2;
+        }
+        else
+            d1 = sparse_sqdist(vsp, vind, vsz, codebook + bmus[i] * dim, w2[bmus[i]]);
+
+        dsts[i] = (D) (correct ? d1 : d1 - x2);
+        if (second)
+            second[i] = b2[i];
+    }
 }
 
 
@@ -66,8 +341,9 @@ class Som
 
 public:
 
-    Som(size_t, size_t, size_t, topology=RECT, int=0);
-    Som(const std::string& filename, topology=RECT, int=0);
+    // seed < 0: random seed (see make_seed)
+    Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
+    Som(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~Som();
 
     void train(const CSR&, size_t tmax,
@@ -110,6 +386,8 @@ private:
 	int m_verbose;
     double (*fdist) (int, int, int, int, double&);
 
+    std::mt19937_64 m_rng;  // codebook init and online sample selection
+
     double* codebook;
     double* squared_sum;
     double* w_coeff;
@@ -122,8 +400,9 @@ class BSom
 
 public:
 
-    BSom(size_t, size_t, size_t, topology=RECT, int=0);
-    BSom(const std::string& filename, topology=RECT, int=0);
+    // seed < 0: random seed (see make_seed)
+    BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
+    BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~BSom();
 
     void train(const CSR&, size_t tcoef,
@@ -165,6 +444,8 @@ private:
     topology m_topo;
     int m_verbose;
     double (*fdist) (int, int, int, int, double&);
+
+    std::mt19937_64 m_rng;  // codebook init
 
     float* codebook;
 };

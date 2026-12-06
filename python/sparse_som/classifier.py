@@ -1,5 +1,6 @@
 from . import som
 from collections import defaultdict, Counter
+import itertools
 from operator import itemgetter
 import numpy as np
 
@@ -60,16 +61,21 @@ class SomClassifier:
 
         :param data: sparse input matrix (ideal dtype is `numpy.float32`)
         :type data: :class:`scipy.sparse.csr_matrix`
-        :param labels: the labels associated with data
+        :param labels: the labels associated with data, one per row
         :type labels: iterable
         :param \\**kwargs: optional parameters for :meth:`train`
+        :raises ValueError: if the number of labels is not the number of rows,
+            or if the number of columns is not the map dimension
         """
+        labels = self._check_labels(data, labels)
 
         # set vectors dimensions if they're missing
         if 'd' not in self._kwargs:
             self._kwargs['d'] = data.shape[1]
 
-        assert self.som.dim == data.shape[1], 'dimension mismatch'
+        if self.som.dim != data.shape[1]:
+            raise ValueError("data has %d features (columns), but the map expects %d"
+                             % (data.shape[1], self.som.dim))
 
         # train the network
         self.som.train(data, **kwargs)
@@ -83,10 +89,28 @@ class SomClassifier:
         # calibrate
         self._calibrate(data, labels)
 
+    @staticmethod
+    def _check_labels(data, labels):
+        """\
+        Return `labels` as a list, checking there is one label per row of `data`.
+        """
+        n = data.shape[0]
+        # read at most one label too many: an endless iterable is rejected too
+        labels = list(itertools.islice(labels, n + 1))
+        if len(labels) != n:
+            got = len(labels) if len(labels) <= n else 'more than %d' % n
+            raise ValueError("got %s labels for %d samples: one label per row is required"
+                             % (got, n))
+        return labels
+
     def _calibrate(self, data, labels):
         """\
-        Calibrate the network using `self._bmus`.
+        Calibrate the network using `self._bmus`: each unit gets the most
+        frequent label among the training samples it wins.
         """
+        if len(labels) != len(self._bmus):
+            raise ValueError("got %d labels for %d samples: one label per row is required"
+                             % (len(labels), len(self._bmus)))
         # network calibration
         classifier = defaultdict(Counter)
         for (i, j), label in zip(self._bmus, labels):
@@ -126,6 +150,9 @@ class SomClassifier:
         """\
         Fit and classify data efficiently.
 
+        The predictions are made on the calibration data itself, so they are
+        optimistic: evaluate the classifier on held-out data instead.
+
         :param data: sparse input matrix (ideal dtype is `numpy.float32`)
         :type data: :class:`scipy.sparse.csr_matrix`
         :param labels: the labels associated with data
@@ -139,6 +166,14 @@ class SomClassifier:
 
     def get_precision(self):
         """\
+        Per-unit calibration purity: for each unit, the share of its
+        calibration (training) samples that carry its dominant label; 0 for
+        units that won no calibration sample.
+
+        This describes how homogeneous the units are on the data used by
+        :meth:`fit`; it is not a measure of predictive quality, which must be
+        assessed on held-out data (e.g. with :meth:`predict` on a test set).
+
         :returns: the ratio part of the dominant label for each unit.
         :rtype: 2D :class:`numpy.ndarray`
         """

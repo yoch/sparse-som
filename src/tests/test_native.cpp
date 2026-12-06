@@ -1,0 +1,279 @@
+// Native tests for the CLI data path and codebook IO.
+// Build and run with `make test` in src/ (compiled with a tiny IO buffer, so
+// that small codebooks span several blocks).
+
+#include "../data.h"
+#include "../som.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace std;
+
+static int failures = 0;
+
+#define CHECK(cond) do { if (!(cond)) { \
+    cerr << __FILE__ << ':' << __LINE__ << ": check failed: " #cond << endl; \
+    ++failures; } } while (0)
+
+static void write_file(const string& name, const string& content)
+{
+    ofstream f(name, ios::binary);
+    f << content;
+}
+
+static string float_str(float v)
+{
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.9g", v);
+    return buf;
+}
+
+// dense copy of row n
+static vector<double> dense_row(const CSR& m, int n, size_t dim)
+{
+    vector<double> v(dim, 0.);
+    for (int j=m.indptr[n]; j<m.indptr[n+1]; ++j)
+        v[m.indices[j]] = m.data[j];
+    return v;
+}
+
+template<class T>
+static double sqdist(const T * w, const vector<double>& v)
+{
+    double s = 0.;
+    for (size_t i=0; i<v.size(); ++i)
+        s += (w[i] - v[i]) * (w[i] - v[i]);
+    return s;
+}
+
+/////////////////////////////// #21: codebook IO ///////////////////////////////
+
+template<class SOM>
+static void check_roundtrip(size_t h, size_t w, size_t d)
+{
+    const string fname = "test_cb.bin";
+    SOM a(h, w, d);
+    const size_t sz = h * w * d;
+    for (size_t k=0; k<sz; ++k)
+        a._codebookptr()[k] = 0.1 * k + 1. / 3.;
+    a.dump(fname, true);
+
+    SOM b(fname);
+    CHECK(b.gety() == h);
+    CHECK(b.getx() == w);
+    CHECK(b.getz() == d);
+    for (size_t k=0; k<sz; ++k)
+    {
+        // the binary format stores float32 values
+        CHECK(b._codebookptr()[k] == (float) a._codebookptr()[k]);
+    }
+    remove(fname.c_str());
+}
+
+template<class SOM>
+static void check_load_error(const string& content, const string& expected)
+{
+    const string fname = "test_bad.bin";
+    write_file(fname, content);
+    string err;
+    try
+    {
+        SOM s(fname);
+    }
+    catch(const string& e)
+    {
+        err = e;
+    }
+    CHECK(err.find(expected) != string::npos);
+    if (err.find(expected) == string::npos)
+        cerr << "  got: '" << err << "', expected: '" << expected << "'" << endl;
+    remove(fname.c_str());
+}
+
+template<class SOM>
+static void test_codebook_io()
+{
+    // SOM_IO_BUFSIZE is 4 floats in this build
+    check_roundtrip<SOM>(1, 1, 3);  // single partial block
+    check_roundtrip<SOM>(1, 2, 2);  // exactly one block
+    check_roundtrip<SOM>(2, 2, 2);  // two full blocks
+    check_roundtrip<SOM>(2, 3, 3);  // 18 values: four blocks and a partial one
+
+    string truncated = "2 3 3\n" + string(17 * sizeof(float), '\0');
+    check_load_error<SOM>(truncated, "incomplete codebook");
+    check_load_error<SOM>("2 3 3\n", "incomplete codebook");
+    check_load_error<SOM>("2 x 3\n", "bad header");
+    check_load_error<SOM>("0 3 3\n", "bad header");
+    check_load_error<SOM>("2 -3 3\n", "bad header");
+    // a corrupted header announcing a huge codebook: rejected before allocating
+    check_load_error<SOM>("100000 100000 100000\nabcd", "incomplete codebook");
+}
+
+template<class SOM>
+static void test_seed()
+{
+    SOM a(3, 2, 5, som::RECT, 0, 42), b(3, 2, 5, som::RECT, 0, 42), c(3, 2, 5, som::RECT, 0, 43);
+    SOM r1(3, 2, 5), r2(3, 2, 5);
+    bool same_ab = true, same_ac = true, same_r = true;
+    for (size_t k=0; k < 30; ++k)
+    {
+        same_ab &= a._codebookptr()[k] == b._codebookptr()[k];
+        same_ac &= a._codebookptr()[k] == c._codebookptr()[k];
+        same_r &= r1._codebookptr()[k] == r2._codebookptr()[k];
+    }
+    CHECK(same_ab);
+    CHECK(!same_ac);
+    CHECK(!same_r);     // created at the same time, without a seed
+}
+
+/////////////////////////////// LIBSVM parser ///////////////////////////////
+
+static void test_parser()
+{
+    // CRLF line endings, tab separators, blank and comment lines
+    write_file("test_parse.txt", "a 0:1 1:2\r\nb\t0:3\t2:1 \r\n\r\n# comment\r\nc \r\n");
+    dataset d("test_parse.txt");
+    CHECK(d.nrows == 3);
+    CHECK(d.ncols == 3);
+    CHECK(d.nnz == 4);
+    CHECK(d.labels.size() == 3 && d.labels[0] == "a" && d.labels[1] == "b" && d.labels[2] == "c");
+    CHECK(d.indptr[1] == 2 && d.indptr[2] == 4 && d.indptr[3] == 4);
+    CHECK(d.indices[2] == 0 && d.indices[3] == 2 && d.data[2] == 3.f && d.data[3] == 1.f);
+    remove("test_parse.txt");
+}
+
+/////////////////////////////// #17: -N normalization ///////////////////////////////
+
+static void test_normalize()
+{
+    write_file("test_raw.txt",
+               "a 0:3 1:4\n"
+               "b 0:6 1:8\n"
+               "c 2:12 3:5\n"
+               "z 1:0\n");
+
+    dataset raw("test_raw.txt");
+    raw.normalize();
+
+    // explicit normalization, written with enough digits to round-trip floats
+    string normed;
+    for (int n=0; n<raw.nrows; ++n)
+    {
+        normed += raw.labels[n];
+        for (int j=raw.indptr[n]; j<raw.indptr[n+1]; ++j)
+            normed += " " + to_string(raw.indices[j]) + ":" + float_str(raw.data[j]);
+        normed += "\n";
+    }
+    write_file("test_norm.txt", normed);
+    dataset ref("test_norm.txt");
+
+    CHECK(raw.data[0] == 0.6f && raw.data[1] == 0.8f);
+
+    // cached squared norms match the normalized values; zero rows stay zero
+    for (int n=0; n<raw.nrows; ++n)
+    {
+        double s = 0.;
+        for (int j=raw.indptr[n]; j<raw.indptr[n+1]; ++j)
+            s += (double) raw.data[j] * raw.data[j];
+        CHECK(fabs(raw._sqsum[n] - s) < 1e-6);
+        CHECK(fabs(raw._sqsum[n] - ref._sqsum[n]) < 1e-6);
+    }
+    CHECK(raw._sqsum[3] == 0.f && raw.data[raw.indptr[3]] == 0.f);
+    CHECK(fabs(raw._sqsum[0] - 1.) < 1e-6);
+
+    // extremes of float32: the norm overflows (3e38) or underflows (1e-45)
+    // as a float; both rows are along the diagonal
+    {
+        write_file("test_ext.txt", "big 0:3e38 1:3e38\ntiny 0:1e-45 1:1e-45\n");
+        dataset ext("test_ext.txt");
+        ext.normalize();
+        for (int j=0; j<4; ++j)
+            CHECK(fabs(ext.data[j] - 0.70710678) < 1e-6);
+        CHECK(fabs(ext._sqsum[0] - 1.) < 1e-6 && fabs(ext._sqsum[1] - 1.) < 1e-6);
+    }
+
+    const size_t dim = raw.ncols;
+
+    // online: same codebook, -N on raw input vs normalized input (rows a and
+    // b are equal once normalized, so the random sampling does not matter)
+    {
+        write_file("test_raw2.txt", "a 0:3 1:4\nb 0:6 1:8\n");
+        write_file("test_norm2.txt", "a 0:" + float_str(0.6f) + " 1:" + float_str(0.8f) +
+                                     "\nb 0:" + float_str(0.6f) + " 1:" + float_str(0.8f) + "\n");
+        dataset r2("test_raw2.txt"), n2("test_norm2.txt");
+        r2.normalize();
+
+        const double init[] = {0.9, 0.1,   0.1, 0.9,   1.4, 1.4};
+        som::Som s1(3, 1, 2), s2(3, 1, 2);
+        copy(init, init + 6, s1._codebookptr());
+        copy(init, init + 6, s2._codebookptr());
+        s1.train(r2, 4, 0.5, 0.5, 0., 0.1);
+        s2.train(n2, 4, 0.5, 0.5, 0., 0.1);
+        for (int k=0; k<6; ++k)
+            CHECK(fabs(s1._codebookptr()[k] - s2._codebookptr()[k]) < 1e-12);
+
+        size_t bmus[2];
+        double dsts[2];
+        s1.getBmus(r2, bmus, dsts, NULL, true);
+        for (int n=0; n<2; ++n)
+        {
+            const vector<double> v = dense_row(r2, n, 2);
+            size_t best = 0;
+            double dbest = 1e300;
+            for (size_t k=0; k<3; ++k)
+            {
+                const double d = sqdist(s1._codebookptr() + 2 * k, v);
+                if (d < dbest) { dbest = d; best = k; }
+            }
+            CHECK(bmus[n] == best);
+            CHECK(fabs(dsts[n] - dbest) < 1e-6);
+        }
+    }
+
+    // batch quantization diagnostics use the cached squared norms
+    {
+        som::BSom b(1, 2, dim);
+        float * cb = b._codebookptr();
+        for (size_t i=0; i<2*dim; ++i)
+            cb[i] = 0.25f * i;
+        vector<size_t> bmus(raw.nrows);
+        vector<float> dsts(raw.nrows);
+        b.getBmus(raw, bmus.data(), dsts.data(), NULL, true);
+        for (int n=0; n<raw.nrows; ++n)
+        {
+            const vector<double> v = dense_row(raw, n, dim);
+            const double d0 = sqdist(cb, v), d1 = sqdist(cb + dim, v);
+            CHECK(bmus[n] == (d1 < d0 ? 1u : 0u));
+            CHECK(fabs(dsts[n] - min(d0, d1)) < 1e-5);
+        }
+    }
+
+    remove("test_raw.txt");
+    remove("test_norm.txt");
+    remove("test_raw2.txt");
+    remove("test_norm2.txt");
+}
+
+int main()
+{
+    test_codebook_io<som::Som>();
+    test_codebook_io<som::BSom>();
+    test_seed<som::Som>();
+    test_seed<som::BSom>();
+    test_parser();
+    test_normalize();
+
+    if (failures)
+    {
+        cerr << failures << " check(s) failed" << endl;
+        return 1;
+    }
+    cout << "all native tests passed" << endl;
+    return 0;
+}

@@ -5,6 +5,7 @@ cimport cython
 cimport numpy as np
 from cython cimport view
 from libcpp cimport bool
+import math
 import numpy as np
 import scipy.sparse
 
@@ -16,10 +17,26 @@ else:
     HAS_SKLEARN = True
 
 
+np.import_array()
+
+
+cdef extern from *:
+    """
+    #if defined(_OPENMP)
+    #define SPARSE_SOM_HAS_OPENMP 1
+    #else
+    #define SPARSE_SOM_HAS_OPENMP 0
+    #endif
+    """
+    int SPARSE_SOM_HAS_OPENMP
+
+# whether the extension was built with OpenMP (parallel batch algorithm)
+_HAS_OPENMP = SPARSE_SOM_HAS_OPENMP != 0
+
+
 cdef extern from "lib/data.h":
     cdef cppclass CSR:
         CSR()
-        #CSR(float*, int*, int*, int, int, int)
         void initSqSum()
         float * data
         int * indices
@@ -27,77 +44,163 @@ cdef extern from "lib/data.h":
         int nrows
         int ncols
         int nnz
-        float * _sqsum
+        double * _sqsum
 
 
-cdef CSR csrmat_from_spsparse(sm):
-    "convert scipy.sparse.spmatrix to internal csr wrapper"
-    # ensure that sm is in the correct format
-    _ensure_validity(sm)
-    # retrieve refs on internal array
-    cdef np.ndarray[float, ndim=1] data = sm.data
-    cdef np.ndarray[int, ndim=1] indices = sm.indices
-    cdef np.ndarray[int, ndim=1] indptr = sm.indptr
-    # convert to internal representation
-    cdef CSR csr
-    csr.data = <float*> data.data
-    csr.indices = <int*> indices.data
-    csr.indptr = <int*> indptr.data
-    csr.nrows = sm.shape[0]
-    csr.ncols = sm.shape[1]
-    csr.nnz = sm.nnz
-    return csr
+cdef extern from "lib/som.h":
+    double c_eucdist "eucdist" (int, int, int, int, double&)
+    double c_eucdist_hexa "eucdist_hexa" (int, int, int, int, double&)
+    double c_rectdist "rectdist" (int, int, int, int, double&)
 
 
-def _ensure_validity(sm):
-    # sanity checks
-    assert scipy.sparse.isspmatrix_csr(sm), "data must be at CSR format"
-    #if not scipy.sparse.isspmatrix(sm):
-    #    print("convert to CSR")
-    #    sm = csr_matrix(sm, dtype=np.single)
-    #if not scipy.sparse.isspmatrix_csr(sm):
-    #    print("convert to CSR")
-    #    sm = sm.tocsr()
-    if not sm.dtype == np.single:
-        #HACK: modify sm in place,
-        #      (works but this is undocumented)
-        print("convert %s to float" % sm.dtype)
-        sm.data = sm.data.astype(np.single)
-    if not sm.has_sorted_indices:
-        print("sorting indices")
-        sm.sort_indices()
-    return sm
+_INT32_MAX = np.iinfo(np.int32).max
 
 
-@cython.boundscheck(False)
-@cython.wraparound(False)
+def _canonical_csr(X, dim):
+    """\
+    Return `X` as a canonical CSR matrix (sorted indices, no duplicates), with
+    the values in the dtype of `X`.
+
+    `X` itself is returned when it is already canonical; otherwise a private
+    copy is made, and `X` is never modified. Duplicates are summed in the
+    original dtype, as scipy does (e.g. a logical OR for booleans, exact
+    float64 sums), before any conversion.
+    Raise if `X` is not sparse or if its number of columns is not `dim`.
+    """
+    if not scipy.sparse.issparse(X):
+        raise TypeError("data must be a scipy.sparse matrix, got %s" % type(X).__name__)
+    if X.ndim != 2:
+        raise ValueError("data must be 2D, got shape %r" % (X.shape,))
+    if X.shape[1] != dim:
+        raise ValueError("data has %d features (columns), but the map expects %d"
+                         % (X.shape[1], dim))
+    if X.format != 'csr':
+        X = X.tocsr()
+    if X.shape[0] > _INT32_MAX or X.nnz > _INT32_MAX:
+        raise ValueError("data is too large: at most %d rows and %d non-zeros are supported"
+                         % (_INT32_MAX, _INT32_MAX))
+    if not X.has_canonical_format:
+        X = X.copy()
+        # sorts the indices and sums duplicates, in place on the private copy
+        X.sum_duplicates()
+    return X
+
+
+def _working_csr(X, dim):
+    """\
+    Return a CSR matrix the native code can read: float32 data, int32 sorted
+    and unique indices, contiguous arrays (see :func:`_canonical_csr`).
+
+    `X` itself is returned when it is already in that form (fast path);
+    otherwise the arrays are converted, and `X` is never modified.
+    """
+    X = _canonical_csr(X, dim)
+    if (X.dtype == np.float32
+            and X.indices.dtype == np.int32 and X.indptr.dtype == np.int32
+            and X.data.flags.c_contiguous and X.indices.flags.c_contiguous
+            and X.indptr.flags.c_contiguous):
+        return X
+    indices = np.ascontiguousarray(X.indices, dtype=np.int32)
+    indptr = np.ascontiguousarray(X.indptr, dtype=np.int32)
+    W = scipy.sparse.csr_matrix(
+        (np.ascontiguousarray(X.data, dtype=np.float32), indices, indptr),
+        shape=X.shape, copy=False)
+    # the constructor may choose another index dtype
+    W.indices = indices
+    W.indptr = indptr
+    return W
+
+
+cdef void _csr_view(CSR* csr, W):
+    """\
+    Point `csr` to the arrays of `W` (from :func:`_working_csr`); the caller
+    must keep `W` alive while `csr` is used.
+    """
+    cdef np.ndarray data = W.data
+    cdef np.ndarray indices = W.indices
+    cdef np.ndarray indptr = W.indptr
+    csr.data = <float*> np.PyArray_DATA(data)
+    csr.indices = <int*> np.PyArray_DATA(indices)
+    csr.indptr = <int*> np.PyArray_DATA(indptr)
+    csr.nrows = W.shape[0]
+    csr.ncols = W.shape[1]
+    csr.nnz = W.nnz
+
+
+cdef np.ndarray _owned_view(object owner, void* ptr, int typenum, size_t y, size_t x, size_t z):
+    """\
+    A (y, x, z) array on native memory, whose base is `owner`: `owner` (and
+    its memory) stays alive as long as the array or any view of it exists.
+    """
+    cdef np.npy_intp shape[3]
+    shape[0] = y
+    shape[1] = x
+    shape[2] = z
+    cdef np.ndarray arr = np.PyArray_SimpleNewFromData(3, shape, typenum, ptr)
+    np.set_array_base(arr, owner)
+    return arr
+
+
+def _grid_distance(topol, int y, int x, int i, int j):
+    """\
+    Distance between units (y, x) and (i, j) on the map grid, as used by the
+    training cutoff and the topographic error, and the squared distance used
+    by the Gaussian neighborhood weight: ``(dist, d2)``.
+    """
+    cdef double d2 = 0
+    cdef double d
+    if topol == topology.CIRC:
+        d = c_eucdist(y, x, i, j, d2)
+    elif topol == topology.HEXA:
+        d = c_eucdist_hexa(y, x, i, j, d2)
+    else:
+        d = c_rectdist(y, x, i, j, d2)
+    return d, d2
+
+
+def _neighbor_offsets(topol, int row):
+    """\
+    Offsets (dy, dx) of the grid neighbors of a unit in row `row`: the units
+    at grid distance 1 for the topology (see :func:`_grid_distance`).
+    """
+    if topol == topology.CIRC:
+        return ((-1, 0), (1, 0), (0, -1), (0, 1))
+    if topol == topology.HEXA:
+        # staggered rows: odd rows are shifted half a cell to the right
+        s = row & 1
+        return ((0, -1), (0, 1), (-1, s - 1), (-1, s), (1, s - 1), (1, s))
+    return ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+
+
 def _umatrix(som):
-    # NOTE this is not implemented for the HEXA case
-    # [_cb.dtype, ndim=2]
-    cdef np.ndarray cb = som.codebook
-    cdef size_t H = som.nrows
-    cdef size_t W = som.ncols
-    cdef size_t i, j, ct
-    cdef double[:,:] umat = np.zeros(shape=(H, W))
-    cdef float dst, dst2
-    for i in range(H):
-        for j in range(W):
-            ct = 0
-            if i > 0:
-                ct += 1
-            if i+1 < H:
-                dst1 = np.linalg.norm(cb[i, j] - cb[i+1, j])
-                umat[i, j] += dst1
-                umat[i + 1, j] += dst1
-                ct += 1
-            if j > 0:
-                ct += 1
-            if j+1 < W:
-                dst2 = np.linalg.norm(cb[i, j] - cb[i, j+1])
-                umat[i, j] += dst1
-                umat[i, j + 1] += dst1
-                ct += 1
-            umat[i, j] /= ct
+    """\
+    U-matrix: for each unit, the mean Euclidean distance between its
+    prototype and the prototypes of its grid neighbors (see
+    :func:`_neighbor_offsets`); 0 for a unit without neighbors (1x1 map).
+    """
+    cb = som.codebook       # a view: no copy of the codebook
+    H, W = cb.shape[0], cb.shape[1]
+    total = np.zeros((H, W))
+    count = np.zeros((H, W))
+    topol = som.topol
+    for y in range(H):
+        for dy, dx in _neighbor_offsets(topol, y):
+            # each edge once, from its first endpoint (the relation is symmetric)
+            if dy < 0 or (dy == 0 and dx < 0):
+                continue
+            i = y + dy
+            x0, x1 = max(0, -dx), min(W, W - dx)
+            if i >= H or x0 >= x1:
+                continue
+            # one row of edges at a time: working memory O(ncols * dim)
+            diff = np.subtract(cb[y, x0:x1], cb[i, x0 + dx:x1 + dx], dtype=np.float64)
+            dst = np.sqrt(np.einsum('ij,ij->i', diff, diff))
+            total[y, x0:x1] += dst
+            count[y, x0:x1] += 1
+            total[i, x0 + dx:x1 + dx] += dst
+            count[i, x0 + dx:x1 + dx] += 1
+    umat = np.zeros((H, W))
+    np.divide(total, count, out=umat, where=count > 0)
     return umat
 
 
@@ -120,6 +223,30 @@ def _activation_map(codebook, data):
     return pairwise_distances(codebook, data, metric='euclidean', n_jobs=-1)
 
 
+def _seed(seed):
+    if seed is None:
+        return -1
+    seed = int(seed)
+    if not 0 <= seed < 2 ** 63:
+        raise ValueError("seed must be in [0, 2**63), got %r" % seed)
+    return seed
+
+
+def _check_finite(**params):
+    for name, value in params.items():
+        if not math.isfinite(value):
+            raise ValueError("%s must be finite, got %r" % (name, value))
+
+
+def _check_schedule(name, v0, vN, cool):
+    _check_finite(**{name + '0': v0, name + 'N': vN})
+    if v0 < 0 or vN < 0:
+        raise ValueError("%s0 and %sN must be non-negative, got %r and %r" % (name, name, v0, vN))
+    if cool == cooling.EXPONENTIAL and (v0 <= 0 or vN <= 0):
+        raise ValueError("exponential cooling needs %s0 > 0 and %sN > 0, got %r and %r"
+                         % (name, name, v0, vN))
+
+
 cdef extern from "lib/som.h" namespace "som":
     cpdef enum cooling:
         LINEAR = 0
@@ -131,7 +258,7 @@ cdef extern from "lib/som.h" namespace "som":
         CIRC = 4
 
     cdef cppclass _BSom "som::BSom":
-        _BSom(size_t, size_t, size_t, topology, int)
+        _BSom(size_t, size_t, size_t, topology, int, long long)
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -144,7 +271,7 @@ cdef extern from "lib/som.h" namespace "som":
         topology getTopology()
 
     cdef cppclass _Som "som::Som":
-        _Som(size_t, size_t, size_t, topology, int)
+        _Som(size_t, size_t, size_t, topology, int, long long)
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -168,17 +295,21 @@ cdef class BSom:
     :type w: int
     :param d: the dimension of input vectors
     :type d: int
-    :param topol: the network topology
-    :type topol: :const:`topology.RECT` or :const:`topology.HEXA`
+    :param topol: the network topology (see :ref:`topologies`)
+    :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
+    :param seed: seed of the map's random generator (initial codebook),
+        for reproducible results; `None` (default) draws a fresh seed
+    :type seed: int or None
     """
 
     cdef _BSom * c_som
     cdef dict __dict__
+    cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0):
-        self.c_som = new _BSom(h, w, d, topol, verbose)
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
+        self.c_som = new _BSom(h, w, d, topol, verbose, _seed(seed))
 
     def __dealloc__(self):
         del self.c_som
@@ -187,20 +318,34 @@ cdef class BSom:
         """\
         Train the network with data.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        Epoch ``t`` (from 1 to `epochs`) uses the radius given by the cooling
+        schedule at ratio ``(t-1) / (epochs-1)``: the first epoch uses `r0`
+        and the last one `rN`. A single epoch is the last one: it uses `rN`.
+        ``epochs=0`` leaves the codebook unchanged. See :ref:`neighborhood`.
+
+        :param data: sparse input matrix with :attr:`dim` columns (ideally :class:`csr_matrix` of `numpy.single`)
         :type data: :class:`scipy.sparse.spmatrix`
         :param epochs: number of epochs
         :type epochs: int
-        :param r0: radius at the first iteration
+        :param r0: radius at the first epoch (0: half the smallest map side)
         :type r0: float
-        :param rN: radius at the last iteration
+        :param rN: radius at the last epoch; 0 is allowed with linear cooling
+            (each unit then moves to the mean of the samples it wins)
         :type rN: float
-        :param cool: cooling strategy
+        :param std: the Gaussian width is ``sigma = radius * std``
+        :type std: float
+        :param cool: cooling strategy (exponential cooling needs ``rN > 0``)
         :type cool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
         """
         if r0 == 0:
             r0 = min(self.c_som.gety(), self.c_som.getx()) / 2
-        cdef CSR m = csrmat_from_spsparse(data)
+        _check_schedule('r', r0, rN, cool)
+        _check_finite(std=std)
+        if std < 0:
+            raise ValueError("std must be non-negative, got %r" % std)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
         self.c_som.train(m, epochs, r0, rN, std, cool)
 
     def _to_bmus(self, bmus):
@@ -211,7 +356,9 @@ cdef class BSom:
         """\
         Return the best match units for data.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        :param data: sparse input matrix with :attr:`dim` columns (ideally a
+            canonical :class:`csr_matrix` of `numpy.single`; other inputs are
+            converted to a private copy, `data` is never modified)
         :type data: :class:`scipy.sparse.spmatrix`
         :param tg_error: indicates whether to calculate the topographic error (default: `False`)
         :type tg_error: bool
@@ -219,10 +366,15 @@ cdef class BSom:
         :type qt_error: bool
         :returns: an array of the bmus coordinates (y,x)
         :rtype: 2D :class:`numpy.ndarray`
+
+        Units too close to tell apart with the fast distance formula are
+        ranked again with a direct distance, and the quantization error is
+        that direct distance (see :ref:`precision`). The data are used as
+        float32.
         """
         bmus, seconds, mdst = self._bmus_and_seconds(data)
         if tg_error:
-            self.topographic_error = self._topographic_error(bmus, seconds, data.shape[0])
+            self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
             self.topographic_error = None
         if qt_error:
@@ -232,13 +384,14 @@ cdef class BSom:
         return self._to_bmus(bmus)
 
     def _bmus_and_seconds(self, data):
-        cdef CSR m = csrmat_from_spsparse(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
         # important: initialize X^2 because we want correct mdst as result
         m.initSqSum()
         cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
         cdef np.ndarray[float, ndim=1] mdst = np.empty(m.nrows, dtype=np.single)
         cdef np.ndarray[size_t, ndim=1] seconds = np.empty(m.nrows, dtype=np.uintp)
-        #cdef np.ndarray[float, ndim=1] sdst = np.empty(m.nrows, dtype=np.single)
         self.c_som.getBmus(m, <size_t*> bmus.data, <float*> mdst.data, <size_t*> seconds.data, True)
         return bmus, seconds, mdst
 
@@ -247,14 +400,40 @@ cdef class BSom:
 
     def activation_map(self, data):
         """\
-        Return the distance between each data sample and each codebook unit.
+        Return the Euclidean distance between each codebook unit and each data
+        sample.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        The result has shape ``(nunits, nsamples)`` with
+        ``nunits = nrows * ncols``: entry ``[k, n]`` is the distance between
+        sample ``n`` and the unit at grid position
+        ``np.unravel_index(k, (nrows, ncols))``, i.e. row ``k // ncols`` and
+        column ``k % ncols``. Use ``.T`` for a ``(nsamples, nunits)`` layout,
+        or ``.reshape(nrows, ncols, -1)`` for a per-cell layout.
+
+        This materializes all the unit-sample distances in a dense array
+        (``nunits * nsamples`` values, e.g. 8 bytes each for the online
+        :class:`Som`): for large inputs, process the samples in chunks, or use
+        :meth:`bmus` which only keeps the best units.
+
+        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
+        precision of the codebook and the data: those of close units, and
+        those near 0, are approximate when the norms are large (see
+        :ref:`precision`). :meth:`bmus` is the reference for the winners.
+
+        :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
-        :returns: an array with shape (nsample, nunits)
+        :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        return _activation_map(self.codebook, data)
+        # canonical (scipy may canonicalize a matrix in place), in a precision
+        # at least that of the codebook and of the data
+        X = _canonical_csr(data, self.c_som.getz())
+        cb = self.codebook
+        # both operands in that precision before any product or square
+        dtype = np.result_type(cb.dtype, X.dtype)
+        if X.dtype != dtype:
+            X = X.astype(dtype)
+        return _activation_map(cb.astype(dtype, copy=False), X)
 
     @property
     def topol(self):
@@ -263,35 +442,36 @@ cdef class BSom:
     @property
     def codebook(self):
         """\
-        :returns: a view of the internal codebook.
+        The codebook, as a ``(nrows, ncols, dim)`` array of `numpy.single`.
+
+        This is a view of the internal codebook, not a copy: writing to it
+        (or to any slice of it) changes the map, and the map's memory stays
+        alive as long as the array or a view of it exists. Use ``.copy()``
+        for an independent snapshot. Assigning an array to this attribute
+        copies its values into the map.
+
         :rtype: 3D :class:`numpy.ndarray`
         """
-        y, x, z = self.c_som.gety(), self.c_som.getx(), self.c_som.getz()
-        cdef float* data = self.c_som._codebookptr()
-        cdef view.array arr = <float[:y,:x,:z]> data
-        return np.asarray(arr)
+        return _owned_view(self, <void*> self.c_som._codebookptr(), np.NPY_FLOAT,
+                           self.c_som.gety(), self.c_som.getx(), self.c_som.getz())
 
     @codebook.setter
     def codebook(self, arr):
-        """\
-        Set the internal codebook.
-
-        :param arr: the new codebook
-        :type arr: 3D :class:`numpy.ndarray`
-        """
-        y, x, z = self.c_som.gety(), self.c_som.getx(), self.c_som.getz()
-        assert (y, x, z) == arr.shape
-        if arr.dtype != np.single:
-            print('changing codebook type to float')
-            arr = arr.astype(np.single)
-        cdef float* data = self.c_som._codebookptr()
-        cdef view.array view = <float[:y,:x,:z]> data
-        view[:,:,:] = arr.data
+        shape = (self.c_som.gety(), self.c_som.getx(), self.c_som.getz())
+        arr = np.asarray(arr)
+        if arr.shape != shape:
+            raise ValueError("codebook shape must be %r, got %r" % (shape, arr.shape))
+        self.codebook[...] = arr
 
     @property
     def umatrix(self):
         """\
-        :returns: the network U-matrix.
+        The U-matrix: for each unit, the mean Euclidean distance between its
+        prototype and the prototypes of its grid neighbors, as defined by the
+        map topology (see :ref:`topologies`): 4 neighbors for CIRC, 8 for
+        RECT, 6 for HEXA, fewer on the edges. A map with a single unit gives 0.
+
+        :returns: the network U-matrix, with shape ``(nrows, ncols)``.
         :rtype: 2D :class:`numpy.ndarray`
         """
         return _umatrix(self)
@@ -339,17 +519,21 @@ cdef class Som:
     :type w: int
     :param d: the dimension of input vectors
     :type d: int
-    :param topol: the network topology
-    :type topol: :const:`topology.RECT` or :const:`topology.HEXA`
+    :param topol: the network topology (see :ref:`topologies`)
+    :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
+    :param seed: seed of the map's random generator (initial codebook and order of the training samples),
+        for reproducible results; `None` (default) draws a fresh seed
+    :type seed: int or None
     """
 
     cdef _Som * c_som
     cdef dict __dict__
+    cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0):
-        self.c_som = new _Som(h, w, d, topol, verbose)
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
+        self.c_som = new _Som(h, w, d, topol, verbose, _seed(seed))
 
     def __dealloc__(self):
         del self.c_som
@@ -358,32 +542,47 @@ cdef class Som:
         """\
         Train the network with data.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        Iteration ``t`` (from 1 to `tmax`) uses the radius and learning rate
+        given by their cooling schedules at ratio ``t / tmax``: the last
+        iteration uses `rN` and `aN`. See :ref:`neighborhood`.
+
+        :param data: sparse input matrix with :attr:`dim` columns (ideally :class:`csr_matrix` of `numpy.single`)
         :type data: :class:`scipy.sparse.spmatrix`
-        :param tmax: number of iterations
+        :param tmax: number of iterations (default: 10 times the number of samples)
         :type tmax: int
-        :param r0: radius at the first iteration
+        :param r0: radius at the first iteration (default: half the smallest map side)
         :type r0: float
         :param a0: learning-rate at the first iteration
         :type a0: float
-        :param rN: radius at the last iteration
+        :param rN: radius at the last iteration; 0 is allowed with linear
+            cooling (only the winner is then updated)
         :type rN: float
         :param aN: learning-rate at the last iteration
         :type aN: float
-        :param rcool: radius cooling strategy
+        :param std: the Gaussian width is ``sigma = radius * std``
+        :type std: float
+        :param rcool: radius cooling strategy (exponential cooling needs ``rN > 0``)
         :type rcool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
-        :param acool: alpha cooling strategy
+        :param acool: alpha cooling strategy (exponential cooling needs ``aN > 0``)
         :type acool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
         """
         if r0 is None:
             r0 = min(self.c_som.gety(), self.c_som.getx()) / 2
         if tmax is None:
             tmax = 10 * data.shape[0]
-        cdef CSR m = csrmat_from_spsparse(data)
+        _check_schedule('r', r0, rN, rcool)
+        _check_schedule('a', a0, aN, acool)
+        _check_finite(std=std)
+        if std < 0:
+            raise ValueError("std must be non-negative, got %r" % std)
+        W = _working_csr(data, self.c_som.getz())
+        if tmax > 0 and W.shape[0] == 0:
+            raise ValueError("cannot train on an empty dataset")
+        cdef CSR m
+        _csr_view(&m, W)
         # important: initialize X^2
         m.initSqSum()
         self.c_som.train(m, tmax, r0, a0, rN, aN, std, rcool, acool)
-
 
     def _to_bmus(self, bmus):
         YX = np.unravel_index(bmus, (self.nrows, self.ncols))
@@ -393,7 +592,9 @@ cdef class Som:
         """\
         Return the best match units for data.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        :param data: sparse input matrix with :attr:`dim` columns (ideally a
+            canonical :class:`csr_matrix` of `numpy.single`; other inputs are
+            converted to a private copy, `data` is never modified)
         :type data: :class:`scipy.sparse.spmatrix`
         :param tg_error: indicates whether to calculate the topographic error (default: `False`)
         :type tg_error: bool
@@ -401,10 +602,15 @@ cdef class Som:
         :type qt_error: bool
         :returns: an array of the bmus coordinates (y,x)
         :rtype: 2D :class:`numpy.ndarray`
+
+        Units too close to tell apart with the fast distance formula are
+        ranked again with a direct distance, and the quantization error is
+        that direct distance (see :ref:`precision`). The data are used as
+        float32.
         """
         bmus, seconds, mdst = self._bmus_and_seconds(data)
         if tg_error:
-            self.topographic_error = self._topographic_error(bmus, seconds, data.shape[0])
+            self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
             self.topographic_error = None
         if qt_error:
@@ -414,13 +620,14 @@ cdef class Som:
         return self._to_bmus(bmus)
 
     def _bmus_and_seconds(self, data):
-        cdef CSR m = csrmat_from_spsparse(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
         # important: initialize X^2 because we want correct mdst as result
         m.initSqSum()
         cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
         cdef np.ndarray[double, ndim=1] mdst = np.empty(m.nrows, dtype=np.double)
         cdef np.ndarray[size_t, ndim=1] seconds = np.empty(m.nrows, dtype=np.uintp)
-        #cdef np.ndarray[double, ndim=1] sdst = np.empty(m.nrows, dtype=np.double)
         self.c_som.getBmus(m, <size_t*> bmus.data, <double*> mdst.data, <size_t*> seconds.data, True)
         return bmus, seconds, mdst
 
@@ -429,14 +636,40 @@ cdef class Som:
 
     def activation_map(self, data):
         """\
-        Return the distance between each data sample and each codebook unit.
+        Return the Euclidean distance between each codebook unit and each data
+        sample.
 
-        :param data: sparse input matrix (ideally :class:`csr_matrix` of `numpy.single`)
+        The result has shape ``(nunits, nsamples)`` with
+        ``nunits = nrows * ncols``: entry ``[k, n]`` is the distance between
+        sample ``n`` and the unit at grid position
+        ``np.unravel_index(k, (nrows, ncols))``, i.e. row ``k // ncols`` and
+        column ``k % ncols``. Use ``.T`` for a ``(nsamples, nunits)`` layout,
+        or ``.reshape(nrows, ncols, -1)`` for a per-cell layout.
+
+        This materializes all the unit-sample distances in a dense array
+        (``nunits * nsamples`` values, e.g. 8 bytes each for the online
+        :class:`Som`): for large inputs, process the samples in chunks, or use
+        :meth:`bmus` which only keeps the best units.
+
+        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
+        precision of the codebook and the data: those of close units, and
+        those near 0, are approximate when the norms are large (see
+        :ref:`precision`). :meth:`bmus` is the reference for the winners.
+
+        :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
-        :returns: an array with shape (nsample, nunits)
+        :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        return _activation_map(self.codebook, data)
+        # canonical (scipy may canonicalize a matrix in place), in a precision
+        # at least that of the codebook and of the data
+        X = _canonical_csr(data, self.c_som.getz())
+        cb = self.codebook
+        # both operands in that precision before any product or square
+        dtype = np.result_type(cb.dtype, X.dtype)
+        if X.dtype != dtype:
+            X = X.astype(dtype)
+        return _activation_map(cb.astype(dtype, copy=False), X)
 
     @property
     def topol(self):
@@ -445,35 +678,36 @@ cdef class Som:
     @property
     def codebook(self):
         """\
-        :returns: a view of the internal codebook.
+        The codebook, as a ``(nrows, ncols, dim)`` array of `numpy.double`.
+
+        This is a view of the internal codebook, not a copy: writing to it
+        (or to any slice of it) changes the map, and the map's memory stays
+        alive as long as the array or a view of it exists. Use ``.copy()``
+        for an independent snapshot. Assigning an array to this attribute
+        copies its values into the map.
+
         :rtype: 3D :class:`numpy.ndarray`
         """
-        y, x, z = self.c_som.gety(), self.c_som.getx(), self.c_som.getz()
-        cdef double * data = self.c_som._codebookptr()
-        cdef view.array arr = <double[:y,:x,:z]> data
-        return np.asarray(arr)
+        return _owned_view(self, <void*> self.c_som._codebookptr(), np.NPY_DOUBLE,
+                           self.c_som.gety(), self.c_som.getx(), self.c_som.getz())
 
     @codebook.setter
     def codebook(self, arr):
-        """\
-        Set the internal codebook.
-
-        :param arr: the new codebook
-        :type arr: 3D :class:`numpy.ndarray`
-        """
-        y, x, z = self.c_som.gety(), self.c_som.getx(), self.c_som.getz()
-        assert (y, x, z) == arr.shape
-        if arr.dtype != np.float64:
-            print('changing codebook type to float64')
-            arr = arr.astype(np.float64)
-        cdef double * data = self.c_som._codebookptr()
-        cdef view.array vdata = <double[:y,:x,:z]> data
-        vdata[:,:,:] = arr.data
+        shape = (self.c_som.gety(), self.c_som.getx(), self.c_som.getz())
+        arr = np.asarray(arr)
+        if arr.shape != shape:
+            raise ValueError("codebook shape must be %r, got %r" % (shape, arr.shape))
+        self.codebook[...] = arr
 
     @property
     def umatrix(self):
         """\
-        :returns: the network U-matrix.
+        The U-matrix: for each unit, the mean Euclidean distance between its
+        prototype and the prototypes of its grid neighbors, as defined by the
+        map topology (see :ref:`topologies`): 4 neighbors for CIRC, 8 for
+        RECT, 6 for HEXA, fewer on the edges. A map with a single unit gives 0.
+
+        :returns: the network U-matrix, with shape ``(nrows, ncols)``.
         :rtype: 2D :class:`numpy.ndarray`
         """
         return _umatrix(self)

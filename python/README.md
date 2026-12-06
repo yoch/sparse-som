@@ -23,8 +23,15 @@ classical one on very sparse datasets (time complexity depends on non-zero value
 pip install sparse-som
 ```
 
-Building from source requires a C++11 compiler with OpenMP support; `pip` installs the build
-requirements (Cython 3, numpy) itself, see `pyproject.toml`.
+Building from source requires a C++11 compiler; `pip` installs the build requirements
+(Cython 3, numpy) itself, see `pyproject.toml`. OpenMP is used when the compiler supports it
+(GCC, LLVM clang, MSVC); otherwise the package is built without parallelism, with a warning.
+
+- Linux: GCC or clang.
+- macOS: Apple clang needs Homebrew's OpenMP runtime for the parallel build: `brew install libomp`.
+- Windows: Microsoft C++ Build Tools (MSVC, OpenMP 2.0).
+
+Set `SPARSE_SOM_OPENMP=0` to build without OpenMP.
 
 ## Usage
 
@@ -33,6 +40,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from sklearn.datasets import load_digits
 from sklearn.metrics import classification_report
+from sklearn.model_selection import train_test_split
 from sparse_som import *
 
 # Load some dataset
@@ -63,16 +71,26 @@ bmus = som.bmus(X)
 
 ################ Use classifier ################
 
+# hold out a test set: the calibration labels must not be used to evaluate
+X_train, X_test, y_train, y_test = train_test_split(
+    X, dataset.target, test_size=0.3, stratify=dataset.target, random_state=0)
+
 # setup SOM classifier (using batch SOM)
 cls = SomClassifier(BSom, H, W, N)
 
-# train SOM, do calibration and predict labels
-y = cls.fit_predict(X, labels=dataset.target)
+# train SOM and do calibration (one label per training row)
+cls.fit(X_train, labels=y_train)
 
 print('Quantization Error: %2.4f' % cls.quant_error)
 print('Topographic  Error: %2.4f' % cls.topog_error)
+
+# per-unit calibration purity on the training data (not a predictive score)
+print('Mean unit purity: %2.4f' % cls.get_precision()[cls.histogram() > 0].mean())
+
+# predictive quality, on held-out data (unit without label -> -1)
+y_pred = cls.predict(X_test, unkown=-1)
 print('='*50)
-print(classification_report(dataset.target, y))
+print(classification_report(y_test, y_pred, zero_division=0))
 ```
 
 Other examples are available in the

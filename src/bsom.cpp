@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <cstdint>
 
 #if defined(_OPENMP)
     #include <omp.h>
@@ -28,12 +29,13 @@ using namespace som;
 //size_t SKIPPED = 0;
 
 
-BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose) :
+BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -42,9 +44,10 @@ BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose) :
     init();
 }
 
-BSom::BSom(const std::string& filename, topology topo, int verbose) :
+BSom::BSom(const std::string& filename, topology topo, int verbose, long long seed) :
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -64,18 +67,23 @@ BSom::BSom(const std::string& filename, topology topo, int verbose) :
     getline(myfile, header);
 
     istringstream iss(header);
-    iss >> m_height >> m_width >> m_dim;
+    long long h = 0, w = 0, d = 0;
+    iss >> h >> w >> d;
 
-    if (iss.fail())
+    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
         throw "bad header in " + filename;
 
-    // allocate memory
-    codebook = new float[m_height * m_width * m_dim];
+    m_height = h;
+    m_width = w;
+    m_dim = d;
 
-    myfile.read((char*)codebook, m_height * m_width * m_dim * sizeof(*codebook));
+    if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(float) / (m_height * m_width))
+        throw "codebook too large in " + filename;
 
-    if (myfile.fail())
-        throw "bad header in " + filename;
+    const size_t sz = m_height * m_width * m_dim;
+
+    // the codebook is stored as float32 values
+    codebook = read_codebook_values<float>(myfile, sz, filename);
 
     myfile.close();
 
@@ -113,140 +121,34 @@ void BSom::setTopology(topology topo)
     }
 }
 
-static float prod(const float * const vsp, const int * const vind, const size_t vsz, const float * const w)
-{
-    float ret = 0.;
-    for (size_t it=0; it<vsz; ++it)
-    {
-        ret += vsp[it] * w[vind[it]];
-    }
-    return ret;
-}
-
-static float squared(const float * const w, size_t sz)
-{
-    float ret = 0.;
-    for (size_t i=0; i<sz; ++i)
-    {
-        ret += squared(w[i]);
-    }
-    return ret;
-}
-
-/*
-static inline float euclideanDistanceSq(const float * const vsp, const int * const vind, const size_t vsz, const float * const w, float w2)
-{
-    return max(0.f, w2 - 2 * prod(vsp, vind, vsz, w) + x2);
-}
-*/
-
 /// init codebook at random
 void BSom::init()
 {
-    unsigned seed = time(NULL);
-#pragma omp parallel firstprivate(seed)
-  {
-#if defined(_OPENMP)
-    // set an unique seed for each thread
-    seed += omp_get_thread_num();
-#endif
-    default_random_engine rng(seed);
+    // sequential, so that a given seed gives the same codebook whatever the
+    // number of threads
     uniform_real_distribution<float> dist(0., 1.);
-
-#pragma omp for
-    for (idx_t k=0; k < m_height*m_width*m_dim; ++k)
+    const size_t sz = m_height * m_width * m_dim;
+    for (size_t k=0; k < sz; ++k)
     {
-        codebook[k] = dist(rng);
+        codebook[k] = dist(m_rng);
     }
-  }
 }
 
 void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, size_t * const second, bool correct) const
 {
-    assert(data._sqsum != NULL || !correct);
-
-    float * sdsts = NULL;
-
-    fill_n(bmus, data.nrows, 0);
-    fill_n(dsts, data.nrows, FLT_MAX);
-
-    if (second)
-    {
-        sdsts = new float[data.nrows];;
-        fill_n(second, data.nrows, 0);
-        fill_n(sdsts, data.nrows, FLT_MAX);
-    }
-
-    for (size_t k=0; k < m_height * m_width; ++k)
-    {
-        const float * const w = codebook + k * m_dim;
-
-        // precompute {w_k}^2
-        const float w2 = squared(w, m_dim);
-
-// ensure that two threads don't access shared data (at i index) at a time
-#pragma omp parallel for // shared(data,k,w2)
-
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            const int ind = data.indptr[i];
-            const int vsz = data.indptr[i+1] - ind;
-            const float * const vsp = &data.data[ind];
-            const int * const vind = &data.indices[ind];
-
-            // pseudo squared distance, d_i = d_i + X_i^2
-            const float dst = w2 - 2 * prod(vsp, vind, vsz, w);
-
-            if (!second)
-            {
-                if (dst < dsts[i])
-                {
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-            }
-            else // second!=NULL
-            {
-                if (dst < dsts[i])
-                {
-                    second[i] = bmus[i];
-                    sdsts[i] = dsts[i];
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-                else if (dst < sdsts[i])
-                {
-                    second[i] = k;
-                    sdsts[i] = dst;
-                }
-            }
-        }
-    }
-
-    if (correct)
-    {
-#pragma omp parallel for
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            dsts[i] = max(0.f, dsts[i] + data._sqsum[i]);
-        }
-    }
-
-    if (sdsts) delete [] sdsts;
+    find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
 }
 
 void BSom::update(const CSR& data, const float radius, const float stdCoef, size_t * const bmus)
 {
 //    SKIPPED = 0;
-    const double gamma = -1. / (2. * squared(radius * stdCoef));
-
 #pragma omp parallel // shared(data)
  {
     float * const numerator = new float[m_dim];
 
 #pragma omp for
 
-    for (idx_t xy=0; xy < m_height * m_width; ++xy)
+    for (idx_t xy=0; xy < (idx_t) (m_height * m_width); ++xy)
     {
         const int y = xy / m_width,
                   x = xy % m_width;
@@ -270,7 +172,9 @@ void BSom::update(const CSR& data, const float radius, const float stdCoef, size
             if (fdist(y, x, i, j, d2) > radius+1)
                 continue;
 
-            const float h = exp(gamma * d2);
+            const float h = neighborhood(d2, radius, stdCoef);
+            if (h == 0.f)
+                continue;
 
             denominator += h;
             for (int it=0; it<vsz; ++it)
@@ -303,7 +207,7 @@ double BSom::topographicError(size_t * const bmus, size_t * const second, size_t
 {
     size_t errors = 0;
 #pragma omp parallel for reduction(+: errors)
-    for (size_t k=0; k<n; ++k)
+    for (idx_t k=0; k < (idx_t) n; ++k)
     {
         double d2;
         const int y0 = bmus[k] / m_width,
@@ -389,7 +293,9 @@ void BSom::train(const CSR& data, size_t tmax,
 
     for (size_t t=1; t<=tmax; ++t)
     {
-        const float ratio = (double)(t-1) / (tmax-1);
+        // epoch t uses ratio (t-1)/(tmax-1): the first epoch uses r0 and the
+        // last one rN; a single epoch is the last one, so it uses rN.
+        const float ratio = (tmax > 1) ? (double)(t-1) / (tmax-1) : 1.;
 
         switch (rcool) {
         case EXPONENTIAL:
@@ -427,7 +333,7 @@ void BSom::train(const CSR& data, size_t tmax,
                 double Qe = 0;
                 for (int i=0; i<data.nrows; ++i)
                 {
-                    Qe += sqrt(max(0.f, dsts[i] + data._sqsum[i]));
+                    Qe += sqrt(max(0.f, (float) (dsts[i] + data._sqsum[i])));
                 }
                 Qe /= data.nrows;
 

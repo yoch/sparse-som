@@ -4,13 +4,18 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
-#include <cassert>
+#include <exception>
 #include <cfloat>
 #include <unistd.h> // getopt
 
 
 using namespace std;
 
+
+// option checks: explicit, so that they are kept with -DNDEBUG
+#define REQUIRE(cond) do { if (!(cond)) { \
+    cerr << "invalid option -" << (char) opt << (optarg ? string(" ") + optarg : string()) << endl; \
+    usage(argv[0]); } } while (0)
 
 static void usage(const char* name)
 {
@@ -35,7 +40,7 @@ static void usage(const char* name)
     exit(-1);
 }
 
-int main(int argc, char *argv[])
+static int run(int argc, char *argv[])
 {
     int x=-1, y=-1, d=-1, tmax=-1, tcoef=-1, n;
     double r0=-1, rN=FLT_MIN, a0=0.5, aN=FLT_MIN, sc=0.3;
@@ -74,59 +79,59 @@ int main(int argc, char *argv[])
             break;
         case 'x':
             x = atoi(optarg);
-            assert(x>0);
+            REQUIRE(x>0);
             break;
         case 'y':
             y = atoi(optarg);
-            assert(y>0);
+            REQUIRE(y>0);
             break;
         case 'd':
             d = atoi(optarg);
-            assert(d>0);
+            REQUIRE(d>0);
             break;
         case 't':   // Tmax
-            assert(tcoef==-1);
+            REQUIRE(tcoef==-1);
             tmax = atoi(optarg);
-            assert(tmax>0);
+            REQUIRE(tmax>0);
             break;
         case 'T':   // epochs
-            assert(tmax==-1);
+            REQUIRE(tmax==-1);
             tcoef = atoi(optarg);
-            assert(tcoef>0);
+            REQUIRE(tcoef>0);
             break;
         case 'n':   // neighborhood
             n = atoi(optarg);
-            assert(n==4 || n==6 || n==8);
+            REQUIRE(n==4 || n==6 || n==8);
             neigh = static_cast<som::topology>(n);
             break;
         case 'r':   // radius0
             r0 = atof(optarg);
-            assert(r0>0);
+            REQUIRE(r0>0);
             break;
         case 'R':   // radiusN
             rN = atof(optarg);
-            assert(rN>0);
+            REQUIRE(rN>0);
             break;
         case 'a':   // alpha0
             a0 = atof(optarg);
-            assert(a0>0 && a0<=1);
+            REQUIRE(a0>0 && a0<=1);
             break;
         case 'A':   // alphaN
             aN = atof(optarg);
-            assert(aN>0 && aN<1);
+            REQUIRE(aN>0 && aN<1);
             break;
         case 's':   // std coeff
             sc = atof(optarg);
-            assert(sc >= 0.05 && sc <= 1);
+            REQUIRE(sc >= 0.05 && sc <= 1);
             break;
         case 'H':   // radius cooling
             n = atoi(optarg);
-            assert(n==0 || n==1);
+            REQUIRE(n==0 || n==1);
             rcool = static_cast<som::cooling>(n);
             break;
         case 'h':   // alpha cooling
             n = atoi(optarg);
-            assert(n==0 || n==1);
+            REQUIRE(n==0 || n==1);
             acool = static_cast<som::cooling>(n);
             break;
         case 'N':
@@ -160,7 +165,9 @@ int main(int argc, char *argv[])
     }
 
     dataset dataSet(filename, zerobased ? 0 : 1);
-    assert(d == -1 || d >= dataSet.ncols);
+    if (d != -1 && d < dataSet.ncols)
+        throw "dimension " + to_string(d) + " (-d) is smaller than the number of columns of "
+              + filename + " (" + to_string(dataSet.ncols) + ")";
 
 /*
     catch(string& err)
@@ -208,6 +215,11 @@ int main(int argc, char *argv[])
     som::Som som = load ?
                 som::Som(loadfile, neigh, verbose) :
                 som::Som(y, x, d == -1 ? dataSet.ncols : d, neigh, verbose);
+
+    if (som.getz() < (size_t) dataSet.ncols)
+        throw "codebook dimension " + to_string(som.getz()) + " of " + loadfile
+              + " is smaller than the number of columns of " + filename
+              + " (" + to_string(dataSet.ncols) + ")";
 
     if (r0==-1)
     {
@@ -277,4 +289,22 @@ int main(int argc, char *argv[])
     }
 
     return 0 ;
+}
+
+int main(int argc, char *argv[])
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    catch(const string& err)
+    {
+        cerr << err << endl;
+        return -1;
+    }
+    catch(const exception& err)
+    {
+        cerr << "error: " << err.what() << endl;
+        return -1;
+    }
 }

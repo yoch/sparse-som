@@ -13,6 +13,11 @@
 using namespace std;
 
 
+/*
+ * Scale each row to unit Euclidean norm and refresh the cached squared norms
+ * (_sqsum) from the normalized values. Rows of norm zero are left unchanged
+ * (their squared norm stays 0).
+ */
 void CSR::normalize()
 {
     assert(_sqsum != NULL);
@@ -20,17 +25,25 @@ void CSR::normalize()
 #pragma omp parallel for
     for (int i=0; i<nrows; ++i)
     {
-        const float norm = std::sqrt(_sqsum[i]);
+        if (!(_sqsum[i] > 0.))
+            continue;
+
+        // in double: the norm of float data may be out of the float range
+        const double norm = std::sqrt(_sqsum[i]);
+        double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
-            data[j] /= norm;
+            data[j] = (float) (data[j] / norm);
+            sumOfSquares += (double) data[j] * data[j];
         }
+        _sqsum[i] = sumOfSquares;
     }
 }
 
 void CSR::initSqSum()
 {
-    _sqsum = new float[nrows];
+    if (!_sqsum)
+        _sqsum = new double[nrows];
 
 #pragma omp parallel for
     for (int i=0; i < nrows; ++i)
@@ -38,7 +51,7 @@ void CSR::initSqSum()
         double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
-            sumOfSquares += data[j] * data[j];
+            sumOfSquares += (double) data[j] * data[j];
         }
         _sqsum[i] = sumOfSquares;
     }
@@ -67,6 +80,10 @@ dataset::dataset(const string& filename, int offset)
         getline(myfile, line);
         ++nline;
 
+        // accept CRLF line endings
+        if (line.size() && line.back()=='\r')
+            line.pop_back();
+
         if (line.size()==0)
             continue;
 
@@ -85,7 +102,8 @@ dataset::dataset(const string& filename, int offset)
 */
 
         //TODO: make labels optional ?
-        char * s = strchr(buf, ' ');
+        // the label ends at the first space or tab
+        char * s = strpbrk(buf, " \t");
         if (!s || s==buf)
         {
             throw "no label found. at line: " + to_string(nline);
@@ -99,6 +117,8 @@ dataset::dataset(const string& filename, int offset)
         
         // store this label
         labels.push_back(label);
+
+        while(*s==' ' || *s=='\t') ++s;
 
         // scan values
         while (*s != '#' && *s != '\n' && *s != '\0')
@@ -120,7 +140,7 @@ dataset::dataset(const string& filename, int offset)
             s = end;
 
             // verify separator
-            while(*s==' ') ++s;
+            while(*s==' ' || *s=='\t') ++s;
             if (*s!=':')
             {
                 throw "bad separator '" + string(s, 1)
@@ -154,7 +174,7 @@ dataset::dataset(const string& filename, int offset)
             _indices.push_back(idx);
 
             // skip trailing whitespaces
-            while(*s==' ') ++s;
+            while(*s==' ' || *s=='\t') ++s;
         }
 
         _indptr.push_back(_data.size());

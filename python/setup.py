@@ -1,6 +1,10 @@
 import io
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from setuptools import setup, Extension
 
 
@@ -28,14 +32,51 @@ def read_version():
         return re.search(r"^__version__ = '([^']+)'", f.read(), re.M).group(1)
 
 
-if os.name == 'posix':
-    extra_compile_args = ['-std=c++11', '-fopenmp']
-    extra_link_args = ['-std=c++11', '-fopenmp']
-elif os.name == 'nt':
-    extra_compile_args = ['/openmp']
-    extra_link_args = []
-else:
-    raise RuntimeError('unsupported platform')
+def _openmp_candidates():
+    """(compile args, link args) to try, in order, with a unix-like compiler."""
+    yield ['-fopenmp'], ['-fopenmp']                       # GCC, LLVM clang
+    # Apple clang: OpenMP through the preprocessor, with Homebrew's libomp
+    prefixes = []
+    try:
+        prefixes.append(subprocess.check_output(['brew', '--prefix', 'libomp'],
+                                                stderr=subprocess.DEVNULL, text=True).strip())
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    prefixes += ['/opt/homebrew/opt/libomp', '/usr/local/opt/libomp']
+    for prefix in prefixes:
+        if prefix and os.path.isdir(prefix):
+            yield (['-Xpreprocessor', '-fopenmp', '-I' + os.path.join(prefix, 'include')],
+                   ['-L' + os.path.join(prefix, 'lib'), '-lomp'])
+
+
+OPENMP_TEST = """\
+#include <omp.h>
+#include <vector>
+int sparse_som_omp_probe() { std::vector<int> v(omp_get_max_threads()); return v.empty() ? 1 : 0; }
+"""
+
+
+def _check_flags(compiler, cflags, ldflags):
+    """\
+    Whether `compiler` compiles and links a C++ OpenMP module with these
+    flags, with the same C++ compiler and linker as the extension: a shared
+    object, as an executable link may target other architectures (universal2
+    CFLAGS on macOS) than the extension link does.
+    """
+    from setuptools.errors import CompileError, LinkError
+    tmp = tempfile.mkdtemp()
+    try:
+        src = os.path.join(tmp, 'omp_test.cpp')
+        with open(src, 'w') as f:
+            f.write(OPENMP_TEST)
+        objs = compiler.compile([src], output_dir=tmp, extra_postargs=['-std=c++11'] + cflags)
+        compiler.link_shared_object(objs, os.path.join(tmp, 'omp_test.so'),
+                                    extra_postargs=ldflags, target_lang='c++')
+        return True
+    except (CompileError, LinkError, OSError):
+        return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 extensions = [
@@ -47,8 +88,6 @@ extensions = [
             'sparse_som/lib/bsom.cpp',
             'sparse_som/lib/data.cpp',
         ],
-        extra_compile_args=extra_compile_args,
-        extra_link_args=extra_link_args,
         include_dirs=['sparse_som/'],
         language='c++',
         #define_macros=[("NPY_NO_DEPRECATED_API", "NPY_1_7_API_VERSION")],
@@ -57,11 +96,38 @@ extensions = [
 
 
 class NumpyBuildExt(build_ext):
-    "build_ext command for use when numpy headers are needed."
-    def run(self):
+    """\
+    build_ext with numpy headers, and OpenMP when the compiler supports it.
+
+    Set SPARSE_SOM_OPENMP=0 to build without OpenMP (sequential code).
+    """
+    def build_extensions(self):
         import numpy
-        self.include_dirs.append(numpy.get_include())
-        build_ext.run(self)
+        use_openmp = os.environ.get('SPARSE_SOM_OPENMP', '1').strip().lower() not in ('0', 'no', 'false', 'off')
+        if self.compiler.compiler_type == 'msvc':
+            cflags, ldflags = ['/std:c++14'], []
+            if use_openmp:
+                cflags.append('/openmp')        # OpenMP 2.0
+        else:
+            cflags, ldflags = ['-std=c++11'], []
+            if use_openmp:
+                for omp_cflags, omp_ldflags in _openmp_candidates():
+                    if _check_flags(self.compiler, omp_cflags, omp_ldflags):
+                        cflags += omp_cflags
+                        ldflags += omp_ldflags
+                        break
+                else:
+                    use_openmp = False
+                    print('warning: no OpenMP support found for this compiler: building '
+                          'sparse_som without parallelism (on macOS: brew install libomp)',
+                          file=sys.stderr)
+            if not use_openmp:
+                cflags.append('-Wno-unknown-pragmas')
+        for ext in self.extensions:
+            ext.include_dirs.append(numpy.get_include())
+            ext.extra_compile_args = cflags + list(ext.extra_compile_args or [])
+            ext.extra_link_args = ldflags + list(ext.extra_link_args or [])
+        build_ext.build_extensions(self)
 
 
 setup(
@@ -91,7 +157,8 @@ setup(
     'Intended Audience :: Science/Research',
     'License :: OSI Approved :: GNU General Public License v3 (GPLv3)',
     'Operating System :: POSIX',
-    'Operating System :: Microsoft',
+    'Operating System :: MacOS',
+    'Operating System :: Microsoft :: Windows',
     'Programming Language :: C++',
     'Programming Language :: Python :: 3',
     'Topic :: Scientific/Engineering :: Information Analysis',
