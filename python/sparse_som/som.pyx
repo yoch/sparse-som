@@ -298,6 +298,7 @@ cdef extern from "lib/som.h" namespace "som":
         size_t gety()
         size_t getz()
         int getTopologyVal()
+        bool isToroidal()
         size_t memoryBytes()
 
     cdef cppclass _ProjectorD "som::Projector<double>":
@@ -308,6 +309,7 @@ cdef extern from "lib/som.h" namespace "som":
         size_t gety()
         size_t getz()
         int getTopologyVal()
+        bool isToroidal()
         size_t memoryBytes()
 
     cdef cppclass _BSom "som::BSom":
@@ -1022,6 +1024,11 @@ cdef class FrozenProjector:
     def topol(self):
         cdef int v = self.c_proj_f.getTopologyVal() if self.c_proj_f != NULL else self.c_proj_d.getTopologyVal()
         return topology(v)
+
+    @property
+    def toroidal(self):
+        """Whether the grid of the source map wraps around its edges (see :ref:`toroidal`)."""
+        return self.c_proj_f.isToroidal() if self.c_proj_f != NULL else self.c_proj_d.isToroidal()
 
     @property
     def memory_bytes(self):

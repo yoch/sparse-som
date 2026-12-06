@@ -71,7 +71,7 @@ classes
 
 
 .. autoclass:: sparse_som.FrozenProjector
-    :members: nrows, ncols, dim, topol, memory_bytes
+    :members: nrows, ncols, dim, topol, toroidal, memory_bytes
 
     .. automethod:: bmus(data, tg_error=False, qt_error=False)
 

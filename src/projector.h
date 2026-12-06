@@ -370,7 +370,8 @@ class Projector
 {
 public:
     Projector(const T* codebook, size_t height, size_t width, size_t dim,
-              int topo_val, double (*dist_fn)(int, int, int, int, double&)) :
+              int topo_val, double (*dist_fn)(int, int, int, int, double&),
+              bool toroidal = false) :
         m_height(height),
         m_width(width),
         m_dim(dim),
@@ -379,6 +380,7 @@ public:
                                                : ((m_nunits + 7u) & ~size_t(7u))),
         m_topo_val(topo_val),
         fdist(dist_fn),
+        m_toroidal(toroidal),
         m_wt(dim * m_stride),
         m_w2(m_nunits, 0.)
     {
@@ -528,7 +530,7 @@ public:
                       x0 = (int)(bmus[k] % m_width),
                       y1 = (int)(second[k] / m_width),
                       x1 = (int)(second[k] % m_width);
-            if (fdist(y0, x0, y1, x1, d2) > 1.)
+            if (gridDist(y0, x0, y1, x1, d2) > 1.)
                 ++errors;
         }
         return (double)errors / (double)n;
@@ -538,6 +540,7 @@ public:
     inline size_t gety() const { return m_height; }
     inline size_t getz() const { return m_dim; }
     inline int getTopologyVal() const { return m_topo_val; }
+    inline bool isToroidal() const { return m_toroidal; }
     inline size_t memoryBytes() const { return m_wt.bytes() + m_w2.size() * sizeof(double); }
 
 private:
@@ -548,7 +551,21 @@ private:
     size_t m_stride;
     int m_topo_val;
     double (*fdist)(int, int, int, int, double&);
+    bool m_toroidal;
     proj_detail::AlignedArray<T> m_wt;
+
+    // grid distance of the source map (Som::gridDist, BSom::gridDist)
+    double gridDist(int y, int x, int i, int j, double& d2) const
+    {
+        if (!m_toroidal)
+            return fdist(y, x, i, j, d2);
+        const int h = (int)m_height, w = (int)m_width;
+        switch (m_topo_val) {
+        case 4:  return eucdist_toroidal(y, x, i, j, h, w, d2);        // CIRC
+        case 6:  return eucdist_hexa_toroidal(y, x, i, j, h, w, d2);   // HEXA
+        default: return rectdist_toroidal(y, x, i, j, h, w, d2);       // RECT
+        }
+    }
     std::vector<double> m_w2;
 };
 

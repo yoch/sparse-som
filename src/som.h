@@ -3,7 +3,6 @@
 
 
 #include "data.h"
-#include "projector.h"
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -103,6 +102,9 @@ inline double rectdist_toroidal(int y, int x, int i, int j, int h, int w, double
     d2 = squared(dy) + squared(dx);
     return std::max(dy, dx);
 }
+
+// after the grid distances, which the frozen projector uses
+#include "projector.h"
 
 
 /*
@@ -490,7 +492,7 @@ public:
                double stdCoeff=0.3, cooling rc=LINEAR, cooling ac=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, double * const dsts, size_t * const second=NULL, bool correct=false) const;
-    Projector<double>* freeze() const { return new Projector<double>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist); }
+    Projector<double>* freeze() const { return new Projector<double>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist, m_toroidal); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 
@@ -554,7 +556,7 @@ public:
                float r0, float rN=0.f, float stdCoef=0.3, cooling rc=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, float * const dsts, size_t * const second=NULL, bool correct=false) const;
-    Projector<float>* freeze() const { return new Projector<float>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist); }
+    Projector<float>* freeze() const { return new Projector<float>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist, m_toroidal); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 

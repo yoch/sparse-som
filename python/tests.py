@@ -1174,3 +1174,31 @@ def test_toroidal_grid_distance_matches_reference(topol):
 def test_toroidal_grid_distance_needs_grid_size():
     with pytest.raises(ValueError, match='grid size'):
         som_module._grid_distance(topology.RECT, 0, 0, 2, 3, True)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_frozen_projector_toroidal(cls, topol):
+    # the topographic error uses the wrapped grid distance of the source map
+    X = sp.random(80, 6, density=0.5, format='csr', dtype='f', random_state=2)
+    som = cls(4, 6, 6, topol=topol, toroidal=True, seed=3)
+    som.train(X, 2)
+    proj = som.freeze()
+    assert proj.toroidal is True and cls(2, 2, 6).freeze().toroidal is False
+    bmus = som.bmus(X, tg_error=True, qt_error=True)
+    np.testing.assert_array_equal(proj.bmus(X, tg_error=True, qt_error=True), bmus)
+    assert proj.topographic_error == som.topographic_error
+    # units at opposite edges are neighbors on the torus only
+    som2 = cls(4, 6, 2, topol=topol, toroidal=True)
+    cb = np.full((4, 6, 2), 100.0)
+    cb[0, 0] = [1, 0]
+    cb[0, 5] = [0.9, 0]
+    som2.codebook = cb
+    flat = cls(4, 6, 2, topol=topol)
+    flat.codebook = cb
+    x = sp.csr_matrix(np.array([[1.0, 0.0]], dtype=np.float32))
+    p2, f2 = som2.freeze(), flat.freeze()
+    p2.bmus(x, tg_error=True)
+    f2.bmus(x, tg_error=True)
+    assert p2.topographic_error == 0.0 and f2.topographic_error == 1.0
+
