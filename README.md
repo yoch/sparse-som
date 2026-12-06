@@ -16,7 +16,7 @@ which is much faster than the classical one on very sparse datasets
 - Highly optimized for sparse data (LIBSVM format).
 - Support both online and batch SOM algorithms.
 - Parallel batch implementation (OpenMP).
-- OS independent.
+- Linux, macOS and Windows (Python package).
 - [Python](https://pypi.org/project/sparse-som/) support.
 
 ## Build
@@ -25,7 +25,10 @@ The simplest way to build the cli tools from the main directory : `cd src && mak
 After the compilation terminates, the resulting executables may be found in the `build` directory.
 
 GCC is recommended, but you can use another compiler if you want. C++11 support is required.
-OpenMP support is required to take advantage of parallelism (sparse-bsom).
+OpenMP support is required to take advantage of parallelism (sparse-bsom): the Makefiles detect
+it (`-fopenmp`, or Apple clang with Homebrew's `libomp` on macOS: `brew install libomp`), and build
+sequential code without it. Set `OMPFLAGS` to override, e.g. `make all OMPFLAGS=-fopenmp`.
+The CLI tools need a POSIX system (Linux, macOS); the Python package also builds on Windows (MSVC).
 
 
 ## Install
@@ -37,6 +40,7 @@ No install required.
 #### Python
 
 To install the python version, simply run `pip install sparse-som`.
+It is built from source: see the Python package's README for the compiler and OpenMP requirements.
 
 
 ## Usage

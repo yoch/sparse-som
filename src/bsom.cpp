@@ -261,7 +261,7 @@ void BSom::update(const CSR& data, const float radius, const float stdCoef, size
 
 #pragma omp for
 
-    for (idx_t xy=0; xy < m_height * m_width; ++xy)
+    for (idx_t xy=0; xy < (idx_t) (m_height * m_width); ++xy)
     {
         const int y = xy / m_width,
                   x = xy % m_width;
@@ -320,7 +320,7 @@ double BSom::topographicError(size_t * const bmus, size_t * const second, size_t
 {
     size_t errors = 0;
 #pragma omp parallel for reduction(+: errors)
-    for (size_t k=0; k<n; ++k)
+    for (idx_t k=0; k < (idx_t) n; ++k)
     {
         double d2;
         const int y0 = bmus[k] / m_width,

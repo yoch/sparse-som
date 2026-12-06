@@ -227,26 +227,6 @@ size_t Som::getBmu(const CSR& data, const size_t n, double& dStar) const
     size_t idx = 0;
     dStar = DBL_MAX;
 
-/*
-
-    struct bmu
-    {
-        bmu(size_t i, double d) :
-            idx(i), dst(d) {}
-        size_t idx;
-        double dst;
-    };
-
-    bmu mini = bmu(-1, DBL_MAX);
-
-#pragma omp declare \
-    reduction(BMU : bmu : omp_out = omp_in.dst <= omp_out.dst ? omp_in : omp_out) \
-    initializer (omp_priv(omp_orig))
-
-#pragma omp parallel for \
-    reduction(BMU:mini) \
-    schedule(static,1)
-*/
 
     for (size_t k=0; k < m_height*m_width; ++k)
     {
@@ -434,7 +414,7 @@ void Som::train(const CSR& data, size_t tmax,
 
 #pragma omp parallel for
     // Init w^2 before training
-    for (idx_t k=0; k < m_height * m_width; ++k)
+    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
     {
         squared_sum[k] = squared(codebook + k * m_dim, m_dim);
     }
@@ -500,7 +480,7 @@ void Som::train(const CSR& data, size_t tmax,
 #pragma omp parallel for \
     schedule(static,1)
 
-    for (idx_t k=0; k < m_height * m_width; ++k)
+    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
     {
         stabilize(k);
     }
@@ -532,7 +512,7 @@ double Som::topographicError(size_t * const bmus, size_t * const second, size_t 
     size_t errors = 0;
 
 #pragma omp parallel for reduction(+: errors)
-    for (size_t k=0; k<n; ++k)
+    for (idx_t k=0; k < (idx_t) n; ++k)
     {
         double d2;
         const int y0 = bmus[k] / m_width,

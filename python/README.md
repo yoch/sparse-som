@@ -23,8 +23,15 @@ classical one on very sparse datasets (time complexity depends on non-zero value
 pip install sparse-som
 ```
 
-Building from source requires a C++11 compiler with OpenMP support; `pip` installs the build
-requirements (Cython 3, numpy) itself, see `pyproject.toml`.
+Building from source requires a C++11 compiler; `pip` installs the build requirements
+(Cython 3, numpy) itself, see `pyproject.toml`. OpenMP is used when the compiler supports it
+(GCC, LLVM clang, MSVC); otherwise the package is built without parallelism, with a warning.
+
+- Linux: GCC or clang.
+- macOS: Apple clang needs Homebrew's OpenMP runtime for the parallel build: `brew install libomp`.
+- Windows: Microsoft C++ Build Tools (MSVC, OpenMP 2.0).
+
+Set `SPARSE_SOM_OPENMP=0` to build without OpenMP.
 
 ## Usage
 
