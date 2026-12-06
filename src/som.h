@@ -223,9 +223,9 @@ inline double offsupport_sqsum(const int * const vind, const size_t vsz,
  * is within E = (dim + vsz + 1) eps w2 of the exact mass (w2 and the squares
  * on the row's columns are sums of dim and vsz squares), and cancels in turn
  * when most of the prototype mass lies on the row's columns: with
- * w = (1e8, 1) and x = (1e8, 0), it gives 0 instead of 1. When it is not
- * above 2^26 E, the mass is summed directly, in dim operations; otherwise its
- * relative error is below 2^-26, finer than the float32 data. In particular,
+ * w = (1e8, 1) and x = (1e8, 0), it gives 0 instead of 1. When it is below
+ * 2^26 E, the mass is summed directly, in dim operations; otherwise its
+ * relative error is at most 2^-26, finer than the float32 data. In particular,
  * an exact match still gives 0, and a prototype off the row's columns by a
  * tiny amount gives that amount.
  */
@@ -242,8 +242,9 @@ inline double sparse_sqdist(const float * const vsp, const int * const vind, con
         wnz += wj * wj;
     }
     const double off = w2 - wnz;
-    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2;   // 2^26 E
-    return nz + (off > bound ? off : offsupport_sqsum(vind, vsz, w, dim));
+    // 2^26 E; a zero prototype (w2 == 0) has no mass to sum
+    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2;
+    return nz + (off >= bound ? off : offsupport_sqsum(vind, vsz, w, dim));
 }
 
 

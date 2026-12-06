@@ -347,6 +347,12 @@ static void test_offsupport_mass()
     CHECK(bmu == 0 && dst == 1);
     remove("test_off.txt");
 
+    // a zero prototype: distance |x|^2, no mass outside the row's columns
+    const int c0[] = {1};
+    const float x0[] = {3.f};
+    const double zero[] = {0., 0., 0.};
+    CHECK(sparse_sqdist(x0, c0, 1, zero, 0., 3) == 9.);
+
     // columns in any order
     const int cols[] = {3, 0};
     const double w[] = {1e8, 2., 3., 1e8, 4.};
