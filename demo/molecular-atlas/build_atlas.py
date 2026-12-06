@@ -2,26 +2,30 @@
 """
 Build the public, CPU-trained molecular fingerprint atlas for sparse-som (#12).
 
-One-command regeneration:
+One-command regeneration (needs numpy, scipy, rdkit and the sparse_som package):
     python3 demo/molecular-atlas/build_atlas.py            # uses committed TSV if present
     python3 demo/molecular-atlas/build_atlas.py --fetch    # re-fetches from ChEMBL REST API
+    python3 demo/molecular-atlas/build_atlas.py --out DIR  # writes DIR/index.html (default: here)
 
 Pipeline:
   1. Fetch or load ChEMBL_37 small molecules with max_phase >= 3 and canonical SMILES.
   2. Standardize with RDKit (largest fragment, uncharge, canonical SMILES), filter
      6 <= heavy_atoms <= 80 and MW <= 1000, deduplicate by standardized SMILES
-     (keeping lowest ChEMBL ID), and record SHA-256 checksum.
+     (keeping the first ChEMBL ID in string order), and record SHA-256 checksum.
   3. Deterministic 80/20 split (seed=42) after deduplication into reference and
      held-out query sets.
   4. Compute 2048-bit Morgan fingerprints (radius=2) in CSR format.
   5. Train a toroidal rectangular 12x15 BSom on CPU (-n 8 -W, Euclidean training
      metric, data-sampled initial codebook, 40 epochs, linear cooling r0=6.0 -> rN=0.5, std=0.3).
+     BMUs, quantization and topographic errors come from sparse_som.FrozenProjector.
   6. Evaluate exact binary Tanimoto recall@1/5/10 and candidate counts on held-out
      queries for: winning cell alone, winning + 4 orthogonal neighbors, winning + 8
-     Moore neighbors, shuffled-grid baseline (50 permutations), and K-means (K=180).
-  7. Render RDKit 2D SVG drawings for up to 4 closest exemplars per occupied cell
-     and emit a self-contained static HTML demo (demo/molecular-atlas/index.html)
-     and summary metrics (demo/molecular-atlas/metrics.json).
+     Moore neighbors, shuffled-grid baseline (50 permutations), K-means (K=180) and a
+     PCA-2D grid. Ties count: a candidate is a true k-nearest neighbor when its
+     Tanimoto similarity is at least the k-th best one.
+  7. Render RDKit 2D SVG drawings for up to 3 closest exemplars per occupied cell
+     and emit a self-contained static HTML demo (index.html, not committed: the
+     GitHub Pages workflow builds it) and summary metrics (metrics.json).
 """
 
 import argparse
@@ -29,11 +33,9 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import re
-import resource
-import struct
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.request
@@ -47,15 +49,16 @@ from rdkit.Chem.Draw import rdMolDraw2D
 from rdkit.Chem.MolStandardize import rdMolStandardize
 from rdkit.Chem.Scaffolds import MurckoScaffold
 
+from sparse_som import FrozenProjector, topology
+
 RDLogger.DisableLog("rdApp.*")
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 TSV_PATH = HERE / "chembl37_phase3_small_molecules.tsv"
 METRICS_PATH = HERE / "metrics.json"
-HTML_PATH = HERE / "index.html"
 
-USER_AGENT = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+USER_AGENT = "sparse-som-molecular-atlas/1.0 (+https://github.com/yoch/sparse-som)"
 CHEMBL_BASE = "https://www.ebi.ac.uk/chembl/api/data"
 CHEMBL_QUERY = (
     "/molecule.json?molecule_type=Small%20molecule"
@@ -79,6 +82,7 @@ RN = 0.5
 STD_COEFF = 0.3
 EXEMPLARS_PER_CELL = 3
 SHUFFLE_REPS = 50
+KS = (1, 5, 10)
 
 
 def sha256_file(path: Path) -> str:
@@ -286,15 +290,34 @@ def train_bsom_cpu(X_ref: sp.csr_matrix, threads: int):
             "-v",
         ]
 
+        # outputs go to files: the polling loop below does not read pipes
+        out_log = td_path / "stdout.txt"
+        err_log = td_path / "stderr.txt"
         t0 = time.perf_counter()
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
+        with open(out_log, "w") as fo, open(err_log, "w") as fe:
+            proc = subprocess.Popen(cmd, env=env, stdout=fo, stderr=fe)
+        # Peak RSS of sparse-bsom itself (VmHWM of its own address space, Linux
+        # only), sampled until it exits. getrusage(RUSAGE_CHILDREN) would also
+        # count the forked copy of this Python process.
+        hwm_kib = None
+        status = Path(f"/proc/{proc.pid}/status")
+        while proc.poll() is None:
+            try:
+                for line in status.read_text().splitlines():
+                    if line.startswith("VmHWM:"):
+                        hwm_kib = max(hwm_kib or 0, int(line.split()[1]))
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.001)
         wall_total = time.perf_counter() - t0
-        rusage = resource.getrusage(resource.RUSAGE_CHILDREN)
-        peak_rss_mb = rusage.ru_maxrss / 1024.0  # Linux: KiB -> MiB
+        stdout, stderr = out_log.read_text(), err_log.read_text()
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+        peak_rss_mb = hwm_kib / 1024.0 if hwm_kib else None
 
         # Parse pure training elapsed time reported by sparse-bsom
         train_elapsed = wall_total
-        m = re.search(r"Finished: elapsed\s+([0-9.eE+-]+)s", proc.stdout)
+        m = re.search(r"Finished: elapsed\s+([0-9.eE+-]+)s", stdout)
         if m:
             train_elapsed = float(m.group(1))
 
@@ -302,20 +325,20 @@ def train_bsom_cpu(X_ref: sp.csr_matrix, threads: int):
         return cb, train_elapsed, wall_total, peak_rss_mb
 
 
-def exact_bmus_euclidean(X: sp.csr_matrix, cb: np.ndarray):
-    """Exact Euclidean BMUs, second BMUs, and distances (float64) against dense codebook (H, W, D)."""
+def project(proj: FrozenProjector, X: sp.csr_matrix, cb: np.ndarray):
+    """BMUs (flat unit indices) with sparse_som, its quantization and topographic
+    errors (toroidal grid distance), and each row's exact Euclidean distance to its BMU."""
     H, W, D = cb.shape
-    U = H * W
-    W_mat = cb.reshape(U, D).astype(np.float64)
-    w2 = np.einsum("ij,ij->i", W_mat, W_mat)
-    x2 = np.asarray(X.power(2).sum(axis=1)).ravel().astype(np.float64)
-    dots = X.dot(W_mat.T).astype(np.float64)  # (N, U)
-    d2 = np.maximum(0.0, w2[None, :] - 2.0 * dots + x2[:, None])
-    order = np.argsort(d2, axis=1, kind="stable")
-    b1 = order[:, 0]
-    b2 = order[:, 1]
-    dst1 = np.sqrt(d2[np.arange(X.shape[0]), b1])
-    return b1, b2, dst1
+    yx = proj.bmus(X, tg_error=True, qt_error=True)
+    units = (yx[:, 0] * W + yx[:, 1]).astype(np.int64)
+    protos = cb.reshape(H * W, D).astype(np.float64)
+    dists = np.empty(X.shape[0])
+    for i in range(X.shape[0]):
+        diff = protos[units[i]].copy()
+        s_, e_ = X.indptr[i], X.indptr[i + 1]
+        diff[X.indices[s_:e_]] -= X.data[s_:e_]
+        dists[i] = np.sqrt(np.dot(diff, diff))
+    return units, dists, float(proj.quantization_error), float(proj.topographic_error)
 
 
 def compute_umatrix_rect(cb: np.ndarray, toroidal: bool = True) -> np.ndarray:
@@ -339,18 +362,6 @@ def compute_umatrix_rect(cb: np.ndarray, toroidal: bool = True) -> np.ndarray:
                     dists.append(float(np.sqrt(np.dot(diff, diff))))
             umat[y, x] = float(np.mean(dists)) if dists else 0.0
     return umat
-
-
-def topographic_error_rect(b1: np.ndarray, b2: np.ndarray, H: int, W: int, toroidal: bool = True) -> float:
-    y1, x1 = b1 // W, b1 % W
-    y2, x2 = b2 // W, b2 % W
-    dy = np.abs(y1 - y2)
-    dx = np.abs(x1 - x2)
-    if toroidal:
-        dy = np.minimum(dy, H - dy)
-        dx = np.minimum(dx, W - dx)
-    cheb = np.maximum(dy, dx)
-    return float(np.mean(cheb > 1))
 
 
 def compute_topology_diagnostics(X_ref: sp.csr_matrix, ref_bmus: np.ndarray,
@@ -438,7 +449,8 @@ def compute_topology_diagnostics(X_ref: sp.csr_matrix, ref_bmus: np.ndarray,
 
 
 def run_kmeans_baseline(X_ref: sp.csr_matrix, init_centroids: np.ndarray, n_iter: int = 20):
-    """Standard Euclidean Lloyd K-means baseline with K = U starting from identical initial prototypes."""
+    """Euclidean Lloyd K-means baseline with K = U clusters, started from K distinct
+    reference rows (drawn with the split's generator, not the BSom's initial codebook)."""
     K, D = init_centroids.shape
     C = init_centroids.astype(np.float64).copy()
     x2 = np.asarray(X_ref.power(2).sum(axis=1)).ravel().astype(np.float64)
@@ -461,9 +473,15 @@ def run_kmeans_baseline(X_ref: sp.csr_matrix, init_centroids: np.ndarray, n_iter
 def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
                                 ref_bmus: np.ndarray, qry_bmus: np.ndarray,
                                 km_centroids: np.ndarray, H: int, W: int):
-    """Exact binary Tanimoto recall@k and candidate counts for held-out queries."""
+    """Exact binary Tanimoto recall@k and candidate counts for held-out queries.
+
+    recall@k is the fraction of the k nearest reference molecules (by exact
+    Tanimoto similarity) found among the candidates; with ties at the k-th
+    similarity, any molecule at least as similar counts (at most k of them).
+    """
     U = H * W
     N_qry = X_qry.shape[0]
+    N_ref = X_ref.shape[0]
     ref_bits = np.asarray(X_ref.sum(axis=1)).ravel().astype(np.float64)
     qry_bits = np.asarray(X_qry.sum(axis=1)).ravel().astype(np.float64)
 
@@ -471,114 +489,77 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     inter = X_qry.dot(X_ref.T).toarray().astype(np.float64)
     union = qry_bits[:, None] + ref_bits[None, :] - inter
     tanimoto = np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
+    # the k-th best similarity of each query
+    best = -np.sort(-tanimoto, axis=1)[:, :max(KS)]
+    kth = {k: best[:, k - 1] for k in KS}
+    mean_top1_tanimoto = float(np.mean(best[:, 0]))
 
-    ks = [1, 5, 10]
-    max_k = max(ks)
-    # True top-k exact Tanimoto neighbors per query (descending)
-    top_idx = np.argpartition(-tanimoto, kth=max_k, axis=1)[:, :max_k]
-    row_arange = np.arange(N_qry)[:, None]
-    top_scores = tanimoto[row_arange, top_idx]
-    order = np.argsort(-top_scores, axis=1)
-    true_topk = top_idx[row_arange, order]  # (N_qry, max_k)
-    mean_top1_tanimoto = float(np.mean(top_scores[row_arange, order][:, 0]))
-
-    # Group reference indices by cell
-    cell_members = [np.where(ref_bmus == u)[0] for u in range(U)]
-
-    def neighbors_4(u):
-        y, x = divmod(int(u), W)
-        out = [int(u)]
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            ny, nx = (y + dy) % H, (x + dx) % W
-            out.append(ny * W + nx)
-        return out
-
-    def neighbors_8(u):
-        y, x = divmod(int(u), W)
-        out = []
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                ny, nx = (y + dy) % H, (x + dx) % W
-                out.append(ny * W + nx)
-        return out
-
-    def score_cell_lists(query_cell_lists):
-        cands_counts = np.empty(N_qry, dtype=np.int32)
-        recalls = {k: np.empty(N_qry, dtype=np.float64) for k in ks}
+    def score(cands_of):
+        """cands_of(i): the candidate reference rows of query i (no duplicates)."""
+        counts = np.empty(N_qry, dtype=np.int64)
+        recalls = {k: np.empty(N_qry) for k in KS}
         for i in range(N_qry):
-            cells = query_cell_lists[i]
-            if len(cells) == 1:
-                cands = cell_members[cells[0]]
-            else:
-                cands = np.concatenate([cell_members[c] for c in cells])
-            cands_counts[i] = len(cands)
-            cset = set(cands.tolist())
-            for k in ks:
-                hits = sum(1 for r in true_topk[i, :k] if int(r) in cset)
-                recalls[k][i] = hits / float(k)
+            cands = cands_of(i)
+            counts[i] = len(cands)
+            sims = tanimoto[i, cands]
+            for k in KS:
+                recalls[k][i] = min(k, int(np.count_nonzero(sims >= kth[k][i]))) / k
         return {
-            "mean_candidates": round(float(np.mean(cands_counts)), 1),
-            "median_candidates": round(float(np.median(cands_counts)), 1),
-            "cand_frac_pct": round(100.0 * float(np.mean(cands_counts)) / X_ref.shape[0], 2),
-            **{f"recall@{k}": round(100.0 * float(np.mean(recalls[k])), 2) for k in ks},
+            "mean_candidates": round(float(np.mean(counts)), 1),
+            "median_candidates": round(float(np.median(counts)), 1),
+            "cand_frac_pct": round(100.0 * float(np.mean(counts)) / N_ref, 2),
+            **{f"recall@{k}": round(100.0 * float(np.mean(recalls[k])), 2) for k in KS},
         }
 
-    # 1. BSom winning cell alone
-    som_win = score_cell_lists([[int(u)] for u in qry_bmus])
-    # 2. BSom winning + 4 orthogonal neighbors
-    som_nbr4 = score_cell_lists([neighbors_4(u) for u in qry_bmus])
-    # 3. BSom winning + 8 Moore neighbors
-    som_nbr8 = score_cell_lists([neighbors_8(u) for u in qry_bmus])
+    def by_cells(members, cells_of):
+        empty = np.empty(0, dtype=np.int64)
+        def cands_of(i):
+            cells = cells_of(i)
+            return np.concatenate([members[c] for c in cells]) if cells else empty
+        return cands_of
 
-    # 4. Shuffled-grid baseline (same cells, random 2D placement, averaged over SHUFFLE_REPS)
+    def ring(u, moore):
+        """u and its 4 (or 8, Moore) neighbors on the toroidal grid."""
+        y, x = divmod(int(u), W)
+        steps = [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)]
+        if moore:
+            steps += [(-1, -1), (-1, 1), (1, -1), (1, 1)]
+        return [((y + dy) % H) * W + (x + dx) % W for dy, dx in steps]
+
+    # 1-3. BSom: winning cell, + 4 orthogonal neighbors, + 8 Moore neighbors
+    som_members = [np.where(ref_bmus == u)[0] for u in range(U)]
+    som_win = score(by_cells(som_members, lambda i: [int(qry_bmus[i])]))
+    som_nbr4 = score(by_cells(som_members, lambda i: ring(qry_bmus[i], False)))
+    som_nbr8 = score(by_cells(som_members, lambda i: ring(qry_bmus[i], True)))
+
+    # 4. Shuffled grid: the same cells, placed at random (averaged over SHUFFLE_REPS)
     rng = np.random.default_rng(SPLIT_SEED)
-    shuf_4_accum = {k: [] for k in ["mean_candidates", "median_candidates", "cand_frac_pct", "recall@1", "recall@5", "recall@10"]}
-    shuf_8_accum = {k: [] for k in ["mean_candidates", "median_candidates", "cand_frac_pct", "recall@1", "recall@5", "recall@10"]}
+    keys = ["mean_candidates", "median_candidates", "cand_frac_pct"] + [f"recall@{k}" for k in KS]
+    shuf = {False: {k: [] for k in keys}, True: {k: [] for k in keys}}
     for _ in range(SHUFFLE_REPS):
-        perm = rng.permutation(U)
-        inv_perm = np.empty(U, dtype=np.int32)
-        inv_perm[perm] = np.arange(U, dtype=np.int32)
-        # If cell u is placed at pos = inv_perm[u], its grid neighbors at pos map back via perm
-        s4_lists = [[int(perm[p]) for p in neighbors_4(inv_perm[int(u)])] for u in qry_bmus]
-        s8_lists = [[int(perm[p]) for p in neighbors_8(inv_perm[int(u)])] for u in qry_bmus]
-        r4 = score_cell_lists(s4_lists)
-        r8 = score_cell_lists(s8_lists)
-        for k in shuf_4_accum:
-            shuf_4_accum[k].append(r4[k])
-            shuf_8_accum[k].append(r8[k])
-    shuf_nbr4 = {k: round(float(np.mean(v)), 2) for k, v in shuf_4_accum.items()}
-    shuf_nbr8 = {k: round(float(np.mean(v)), 2) for k, v in shuf_8_accum.items()}
+        perm = rng.permutation(U)          # the cell placed at position p is perm[p]
+        pos = np.empty(U, dtype=np.int64)
+        pos[perm] = np.arange(U)
+        for moore in (False, True):
+            r = score(by_cells(som_members,
+                               lambda i: [int(perm[p]) for p in ring(pos[qry_bmus[i]], moore)]))
+            for k in keys:
+                shuf[moore][k].append(r[k])
+    shuf_nbr4 = {k: round(float(np.mean(v)), 2) for k, v in shuf[False].items()}
+    shuf_nbr8 = {k: round(float(np.mean(v)), 2) for k, v in shuf[True].items()}
 
-    # 5. K-means baseline (winning cluster, and top-5 nearest centroids ~ same budget as 1+4)
-    km_w2 = np.einsum("ij,ij->i", km_centroids.astype(np.float64), km_centroids.astype(np.float64))
+    # 5. K-means: the nearest 1, 2 and 5 centroids
+    km = km_centroids.astype(np.float64)
+    km_w2 = np.einsum("ij,ij->i", km, km)
     ref_x2 = np.asarray(X_ref.power(2).sum(axis=1)).ravel().astype(np.float64)
     qry_x2 = np.asarray(X_qry.power(2).sum(axis=1)).ravel().astype(np.float64)
-    km_ref_labels = np.argmin(km_w2[None, :] - 2.0 * X_ref.dot(km_centroids.T) + ref_x2[:, None], axis=1)
-    km_qry_d2 = km_w2[None, :] - 2.0 * X_qry.dot(km_centroids.T) + qry_x2[:, None]
-    km_qry_order = np.argsort(km_qry_d2, axis=1)
+    km_ref_labels = np.argmin(km_w2[None, :] - 2.0 * X_ref.dot(km.T) + ref_x2[:, None], axis=1)
+    km_qry_order = np.argsort(km_w2[None, :] - 2.0 * X_qry.dot(km.T) + qry_x2[:, None], axis=1)
     km_members = [np.where(km_ref_labels == c)[0] for c in range(U)]
+    km_res = {m: score(by_cells(km_members, lambda i, m=m: [int(c) for c in km_qry_order[i, :m]]))
+              for m in (1, 2, 5)}
 
-    def score_km(top_m):
-        cands_counts = np.empty(N_qry, dtype=np.int32)
-        recalls = {k: np.empty(N_qry, dtype=np.float64) for k in ks}
-        for i in range(N_qry):
-            cands = np.concatenate([km_members[int(c)] for c in km_qry_order[i, :top_m]])
-            cands_counts[i] = len(cands)
-            cset = set(cands.tolist())
-            for k in ks:
-                hits = sum(1 for r in true_topk[i, :k] if int(r) in cset)
-                recalls[k][i] = hits / float(k)
-        return {
-            "mean_candidates": round(float(np.mean(cands_counts)), 1),
-            "median_candidates": round(float(np.median(cands_counts)), 1),
-            "cand_frac_pct": round(100.0 * float(np.mean(cands_counts)) / X_ref.shape[0], 2),
-            **{f"recall@{k}": round(100.0 * float(np.mean(recalls[k])), 2) for k in ks},
-        }
-
-    km_win = score_km(1)
-    km_top5 = score_km(5)
-
-    # 6. PCA-2D quantile 12x15 grid baseline
+    # 6. PCA-2D quantile 12x15 grid (not toroidal): winning cell + 8 neighbors
     X_ref_d = X_ref.toarray().astype(np.float64)
     mu = X_ref_d.mean(axis=0, keepdims=True)
     Xc = X_ref_d - mu
@@ -591,43 +572,25 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     pca_qry_u = np.searchsorted(q0, Z_qry[:, 0]) * W + np.searchsorted(q1, Z_qry[:, 1])
     pca_members = [np.where(pca_ref_u == u)[0] for u in range(U)]
 
-    def score_pca(use_nbr8: bool):
-        cands_counts = np.empty(N_qry, dtype=np.int32)
-        recalls = {k: np.empty(N_qry, dtype=np.float64) for k in ks}
-        for i in range(N_qry):
-            u = int(pca_qry_u[i])
-            if not use_nbr8:
-                cands = pca_members[u]
-            else:
-                y, x = divmod(u, W)
-                cells = [ny * W + nx for dy in (-1, 0, 1) for dx in (-1, 0, 1)
-                         for ny, nx in [(y + dy, x + dx)] if 0 <= ny < H and 0 <= nx < W]
-                cands = np.concatenate([pca_members[c] for c in cells])
-            cands_counts[i] = len(cands)
-            cset = set(cands.tolist())
-            for k in ks:
-                hits = sum(1 for r in true_topk[i, :k] if int(r) in cset)
-                recalls[k][i] = hits / float(k)
-        return {
-            "mean_candidates": round(float(np.mean(cands_counts)), 1),
-            "median_candidates": round(float(np.median(cands_counts)), 1),
-            "cand_frac_pct": round(100.0 * float(np.mean(cands_counts)) / X_ref.shape[0], 2),
-            **{f"recall@{k}": round(100.0 * float(np.mean(recalls[k])), 2) for k in ks},
-        }
-
-    pca_nbr8 = score_pca(True)
+    def pca_cells(i):
+        y, x = divmod(int(pca_qry_u[i]), W)
+        return [ny * W + nx for ny in (y - 1, y, y + 1) for nx in (x - 1, x, x + 1)
+                if 0 <= ny < H and 0 <= nx < W]
+    pca_nbr8 = score(by_cells(pca_members, pca_cells))
 
     return {
-        "n_reference": int(X_ref.shape[0]),
+        "n_reference": int(N_ref),
         "n_queries": int(N_qry),
         "mean_true_top1_tanimoto": round(mean_top1_tanimoto, 4),
+        "recall_ties": "a candidate counts when its Tanimoto similarity is at least the k-th best (at most k)",
         "bsom_winning_cell": som_win,
         "bsom_win_plus_4nbr": som_nbr4,
         "bsom_win_plus_8nbr": som_nbr8,
         "shuffled_win_plus_4nbr": shuf_nbr4,
         "shuffled_win_plus_8nbr": shuf_nbr8,
-        "kmeans_winning_cluster": km_win,
-        "kmeans_top5_centroids": km_top5,
+        "kmeans_winning_cluster": km_res[1],
+        "kmeans_top2_centroids": km_res[2],
+        "kmeans_top5_centroids": km_res[5],
         "pca2d_win_plus_8nbr": pca_nbr8,
     }
 
@@ -780,6 +743,8 @@ def build_html(atlas_payload: dict) -> str:
 <script>
 const ATLAS = {data_json};
 const H = ATLAS.grid.height, W = ATLAS.grid.width;
+const ESC = {{"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}};
+function esc(s) {{ return String(s).replace(/[&<>"']/g, ch => ESC[ch]); }}
 let selected = ATLAS.cells.findIndex(c => c.count > 0);
 if (selected < 0) selected = 0;
 
@@ -818,7 +783,7 @@ function renderHeader() {{
     `Training metric: Euclidean (BSom)`,
     `Eval metric: Exact binary Tanimoto`,
     `CPU train: ${{m.train_time_s}}s (${{m.epochs}} epochs, ${{m.threads}} threads)`,
-    `Peak RSS: ${{m.peak_rss_mb}} MiB`,
+    `sparse-bsom peak RSS: ${{m.peak_rss_mb === null ? "n/a" : m.peak_rss_mb + " MiB"}}`,
     `Occupied: ${{m.occupied_cells}}/${{H * W}} cells`,
     `RDKit ${{m.rdkit_version}}`,
   ];
@@ -876,9 +841,9 @@ function renderDetail() {{
     const mols = c.exemplars.map(ex => `
       <div class="mol-card">
         <div class="mol-svg">${{ex.svg}}</div>
-        <div class="mol-name" title="${{ex.name}}">${{ex.name}}</div>
+        <div class="mol-name" title="${{esc(ex.name)}}">${{esc(ex.name)}}</div>
         <div class="mol-sub">
-          <a href="https://www.ebi.ac.uk/chembl/compound_report_card/${{ex.id}}/" target="_blank" rel="noopener">${{ex.id}}</a>
+          <a href="https://www.ebi.ac.uk/chembl/compound_report_card/${{encodeURIComponent(ex.id)}}/" target="_blank" rel="noopener">${{esc(ex.id)}}</a>
           · Phase ${{ex.phase}} · MW ${{ex.mw}} · LogP ${{ex.logp}}
         </div>
         <div class="mol-sub">Euclidean dist to prototype: ${{ex.dist.toFixed(2)}} (${{ex.n_bits}} bits)</div>
@@ -893,7 +858,7 @@ function renderDetail() {{
   const nbrPills = getNeighbors(selected).map(ni => {{
     const nc = ATLAS.cells[ni];
     const exName = nc.exemplars.length ? nc.exemplars[0].name : "empty";
-    return `<button class="nbr-pill" onclick="selectCell(${{ni}})">(${{nc.y}},${{nc.x}}) · ${{nc.count}} mols · ${{exName}}</button>`;
+    return `<button class="nbr-pill" onclick="selectCell(${{ni}})">(${{nc.y}},${{nc.x}}) · ${{nc.count}} mols · ${{esc(exName)}}</button>`;
   }}).join("");
 
   pane.innerHTML = `
@@ -926,9 +891,10 @@ function renderBenchmark() {{
     `Training metric: <strong>Euclidean distance</strong> on 2048-bit Morgan fingerprints (radius 2). ` +
     `Evaluation metric: <strong>exact binary Tanimoto similarity</strong> (mean true top-1 Tanimoto = ${{ev.mean_true_top1_tanimoto}}). ` +
     `Held-out QE = ${{m.heldout_qe}}, toroidal held-out TE = ${{m.heldout_te}}. ` +
-    `Border/interior occupancy = ${{m.diagnostics.border_mean_occupancy}} / ${{m.diagnostics.interior_mean_occupancy}} mols/cell; ` +
+    `Mean occupancy of the cells on the first/last rows and columns of the array vs the others = ${{m.diagnostics.border_mean_occupancy}} / ${{m.diagnostics.interior_mean_occupancy}} mols/cell (a control: the torus has no edge); ` +
     `intra-cell Tanimoto = ${{m.diagnostics.intra_cell_mean_tanimoto}} vs global ${{m.diagnostics.global_mean_tanimoto}}; ` +
-    `Murcko scaffold +1-ring co-location = ${{m.diagnostics.murcko_ring1_pct}}%.`;
+    `Murcko scaffold +1-ring co-location = ${{m.diagnostics.murcko_ring1_pct}}%. ` +
+    `Recall@k: fraction of the k nearest reference molecules (exact Tanimoto) among the candidates; with ties at the k-th similarity, any molecule at least as similar counts.`;
 
   const rows = [
     ["Toroidal BSom — winning cell alone", ev.bsom_winning_cell],
@@ -937,7 +903,8 @@ function renderBenchmark() {{
     ["Shuffled grid — winning + 4 neighbors (50× avg)", ev.shuffled_win_plus_4nbr],
     ["Shuffled grid — winning + 8 neighbors (50× avg)", ev.shuffled_win_plus_8nbr],
     ["K-means (K=180) — winning cluster", ev.kmeans_winning_cluster],
-    ["K-means (K=180) — 5 nearest centroids", ev.kmeans_top5_centroids],
+    ["K-means (K=180) — 2 nearest centroids", ev.kmeans_top2_centroids],
+    ["K-means (K=180) — 5 nearest centroids (larger budget)", ev.kmeans_top5_centroids],
     ["PCA-2D quantile grid (12×15) — winning + 8 neighbors", ev.pca2d_win_plus_8nbr],
   ];
   document.getElementById("benchTable").innerHTML = `
@@ -960,7 +927,10 @@ function renderBenchmark() {{
   document.getElementById("provenance").innerHTML =
     `Source: <strong>${{m.chembl_db_version}}</strong> (released ${{m.chembl_release_date}}, CC BY-SA 3.0), small molecules with max_phase ≥ 3. ` +
     `TSV SHA-256: <code>${{m.tsv_sha256.slice(0, 16)}}…</code>. ` +
-    `Init: ${{m.init_method}} (seed ${{m.seed}}). Regenerate with <code>python3 demo/molecular-atlas/build_atlas.py</code>.`;
+    `Init: ${{m.init_method}} (seed ${{m.seed}}). Timings measured on ${{esc(m.machine)}}. ` +
+    `Regenerate with <code>python3 demo/molecular-atlas/build_atlas.py</code>. ` +
+    `The molecule data and drawings are derived from ChEMBL (EMBL-EBI) and licensed under ` +
+    `<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>; sparse-som is licensed under the GPLv3.`;
 }}
 
 document.getElementById("colorMode").addEventListener("change", renderGrid);
@@ -968,9 +938,16 @@ document.getElementById("searchBox").addEventListener("input", (e) => {{
   const q = e.target.value.trim().toLowerCase();
   const msg = document.getElementById("searchMsg");
   if (!q) {{ msg.textContent = ""; return; }}
-  const hit = ATLAS.search_index.find(it => it[0].toLowerCase().includes(q) || it[1].toLowerCase().includes(q));
+  // exact ID or name first, then prefixes, then substrings
+  const idx = ATLAS.search_index;
+  const pick = f => idx.filter(it => f(it[0].toLowerCase()) || f(it[1].toLowerCase()));
+  let hits = pick(t => t === q);
+  if (!hits.length) hits = pick(t => t.startsWith(q));
+  if (!hits.length) hits = pick(t => t.includes(q));
+  const hit = hits[0];
   if (hit) {{
-    msg.textContent = `Found ${{hit[1]}} (${{hit[0]}}) in cell (${{Math.floor(hit[2]/W)}}, ${{hit[2]%W}})`;
+    msg.textContent = `Found ${{hit[1]}} (${{hit[0]}}) in cell (${{Math.floor(hit[2]/W)}}, ${{hit[2]%W}})` +
+      (hits.length > 1 ? ` (first of ${{hits.length}} matches)` : "");
     selectCell(hit[2]);
   }} else {{
     msg.textContent = "No matching reference compound found.";
@@ -991,7 +968,9 @@ def main():
     parser = argparse.ArgumentParser(description="Build CPU-trained sparse-som molecular atlas (#12)")
     parser.add_argument("--fetch", action="store_true", help="Re-download ChEMBL subset from EBI REST API")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 2, help="OpenMP threads for BSom")
+    parser.add_argument("--out", type=Path, default=HERE, help="directory of the generated index.html")
     args = parser.parse_args()
+    html_path = args.out / "index.html"
 
     chembl_meta = {"chembl_db_version": "ChEMBL_37", "chembl_release_date": "2026-05-01"}
     if args.fetch or not TSV_PATH.exists():
@@ -1015,27 +994,24 @@ def main():
     X_ref = records_to_csr(records, ref_idx)
     X_qry = records_to_csr(records, qry_idx)
 
-    # Deterministic data-sampled initial codebook (distinct reference observations)
+    # K-means starts from K distinct reference rows (the BSom samples its own, with -I -S)
     init_rows = rng.choice(n_ref, size=N_UNITS, replace=False)
-    init_cb = X_ref[init_rows].toarray().reshape(GRID_H, GRID_W, FP_BITS).astype(np.float32)
+    km_init = X_ref[init_rows].toarray().astype(np.float32)
 
     print(f"Training {GRID_H}x{GRID_W} toroidal rectangular BSom on CPU ({args.threads} threads, {EPOCHS} epochs)...", flush=True)
     cb, train_s, wall_s, peak_rss_mb = train_bsom_cpu(X_ref, args.threads)
-    print(f"BSom trained in {train_s:.3f}s (wall {wall_s:.3f}s, peak RSS {peak_rss_mb:.1f} MiB)", flush=True)
+    rss = f"{peak_rss_mb:.1f} MiB" if peak_rss_mb is not None else "n/a"
+    print(f"BSom trained in {train_s:.3f}s (wall {wall_s:.3f}s, sparse-bsom peak RSS {rss})", flush=True)
 
-    ref_bmus, ref_sec, ref_dsts = exact_bmus_euclidean(X_ref, cb)
-    qry_bmus, qry_sec, qry_dsts = exact_bmus_euclidean(X_qry, cb)
+    proj = FrozenProjector(cb, topol=topology.RECT, toroidal=TOROIDAL)
+    ref_bmus, ref_dsts, ref_qe, ref_te = project(proj, X_ref, cb)
+    qry_bmus, qry_dsts, qry_qe, qry_te = project(proj, X_qry, cb)
     umat = compute_umatrix_rect(cb, toroidal=TOROIDAL)
-
-    ref_qe = float(np.mean(ref_dsts))
-    ref_te = topographic_error_rect(ref_bmus, ref_sec, GRID_H, GRID_W, toroidal=TOROIDAL)
-    qry_qe = float(np.mean(qry_dsts))
-    qry_te = topographic_error_rect(qry_bmus, qry_sec, GRID_H, GRID_W, toroidal=TOROIDAL)
     diagnostics = compute_topology_diagnostics(X_ref, ref_bmus, records, ref_idx, GRID_H, GRID_W, toroidal=TOROIDAL)
     occ_cells = int(len(np.unique(ref_bmus)))
 
     print("Running K-means baseline and exact binary Tanimoto retrieval evaluation...", flush=True)
-    km_centroids = run_kmeans_baseline(X_ref, init_cb.reshape(N_UNITS, FP_BITS), n_iter=EPOCHS)
+    km_centroids = run_kmeans_baseline(X_ref, km_init, n_iter=EPOCHS)
     eval_res = evaluate_tanimoto_retrieval(X_ref, X_qry, ref_bmus, qry_bmus, km_centroids, GRID_H, GRID_W)
 
     print("Rendering RDKit 2D SVGs for cell exemplars...", flush=True)
@@ -1086,7 +1062,7 @@ def main():
         "tsv_file": TSV_PATH.name,
         "tsv_sha256": tsv_sha,
         "rdkit_version": RDKIT_VERSION,
-        "standardization": "LargestFragmentChooser -> Uncharger -> SanitizeMol -> canonical isomeric SMILES; filter 6<=heavy<=80, MW<=1000; deduplicate keeping lowest ChEMBL ID",
+        "standardization": "LargestFragmentChooser -> Uncharger -> SanitizeMol -> canonical isomeric SMILES; filter 6<=heavy<=80, MW<=1000; deduplicate keeping the first ChEMBL ID in string order",
         "standardization_stats": std_stats,
         "fingerprint": f"Morgan bit fingerprint, radius={FP_RADIUS}, fpSize={FP_BITS}, CSR",
         "split": f"80/20 deterministic after deduplication (seed={SPLIT_SEED})",
@@ -1103,7 +1079,9 @@ def main():
         "threads": args.threads,
         "train_time_s": round(train_s, 3),
         "wall_time_s": round(wall_s, 3),
-        "peak_rss_mb": round(peak_rss_mb, 1),
+        "peak_rss_mb": round(peak_rss_mb, 1) if peak_rss_mb is not None else None,
+        "peak_rss_scope": "sparse-bsom process only (VmHWM)",
+        "machine": f"{platform.system()} {platform.machine()}, {os.cpu_count()} CPUs",
         "occupied_cells": occ_cells,
         "ref_qe": round(ref_qe, 4),
         "ref_te": round(ref_te, 4),
@@ -1123,11 +1101,12 @@ def main():
         "cells": cells_payload,
         "search_index": search_index,
     }
-    html = build_html(atlas_payload)
-    with open(HTML_PATH, "w", encoding="utf-8") as f:
-        f.write(html)
+    html_text = build_html(atlas_payload)
+    html_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html_text)
 
-    print(f"\nWrote {METRICS_PATH.relative_to(REPO_ROOT)} and {HTML_PATH.relative_to(REPO_ROOT)} ({len(html)/1024:.1f} KiB)")
+    print(f"\nWrote {METRICS_PATH} and {html_path} ({len(html_text)/1024:.1f} KiB)")
     print(json.dumps(eval_res, indent=2))
 
 

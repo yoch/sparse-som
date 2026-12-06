@@ -1,0 +1,68 @@
+name: pages
+
+# Builds the molecular atlas demo (demo/molecular-atlas) and publishes it on
+# GitHub Pages from master. Pull requests only build it.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "demo/**"
+      - "src/**"
+      - "python/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "demo/**"
+      - "src/**"
+      - "python/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install numpy scipy "rdkit==2026.09.3" ./python
+      - name: Build the CLI
+        run: make -C src mk-bsom
+      - name: Build the atlas
+        run: python demo/molecular-atlas/build_atlas.py --threads 2 --out _site/molecular-atlas
+      - name: Site index
+        run: |
+          cat > _site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en"><head><meta charset="utf-8">
+          <meta http-equiv="refresh" content="0; url=molecular-atlas/">
+          <title>sparse-som demos</title></head>
+          <body><p><a href="molecular-atlas/">Molecular fingerprint atlas</a> ·
+          <a href="https://github.com/yoch/sparse-som">sparse-som on GitHub</a></p></body></html>
+          EOF
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
