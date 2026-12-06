@@ -1061,6 +1061,41 @@ def test_activation_map_off_support_mass(cls, big, step, sklearn, monkeypatch):
     np.testing.assert_array_equal(som.activation_map(X).ravel(), [step, 0.0])
 
 
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+@pytest.mark.parametrize('block', [1, 5, 64])
+def test_activation_map_degenerate_codebook_chunks(cls, sklearn, block, monkeypatch):
+    # identical units: every unit is close to the best one, so every pair
+    # takes the direct distance, by chunks of at most `block` stored values
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    monkeypatch.setattr(som_module, '_ACT_BLOCK', block)
+    X = sp.random(40, 30, density=0.3, format='csr', dtype='f', random_state=6)
+    X[3] = 0                                    # an empty row
+    X.eliminate_zeros()
+    proto = np.random.RandomState(7).rand(30)
+    som = _make(cls, np.tile(proto, (3, 4, 1)).astype(_dtype(cls)))
+    act = som.activation_map(X)
+    expected = np.sqrt(((X.toarray() - som.codebook[0, 0].astype(float)) ** 2).sum(-1))
+    np.testing.assert_allclose(act, np.tile(expected, (12, 1)), rtol=1e-6, atol=1e-6)
+
+
+def test_activation_map_degenerate_codebook_bounded_memory(monkeypatch):
+    import tracemalloc
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', False)
+    monkeypatch.setattr(som_module, '_ACT_BLOCK', 1 << 14)
+    X = sp.random(2000, 400, density=0.1, format='csr', dtype='f', random_state=8)
+    som = BSom(5, 5, 400, seed=0)
+    som.codebook = np.ones((5, 5, 400), dtype=np.float32)
+    tracemalloc.start()
+    act = som.activation_map(X)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    # a block of 655 rows has 25 x 26000 stored values in direct distances,
+    # ~ 30 MB in all the pairs at once; a chunk of 2^14 values takes ~ 1 MB
+    assert peak < act.nbytes + (4 << 20)
+    np.testing.assert_allclose(act[0], np.sqrt(((X.toarray() - 1.) ** 2).sum(-1)), rtol=1e-6)
+
+
 ########################## data-based initialization (#27) ##########################
 
 @pytest.mark.parametrize('cls', ENGINES)
