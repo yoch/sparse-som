@@ -20,6 +20,20 @@ else:
 np.import_array()
 
 
+cdef extern from *:
+    """
+    #if defined(_OPENMP)
+    #define SPARSE_SOM_HAS_OPENMP 1
+    #else
+    #define SPARSE_SOM_HAS_OPENMP 0
+    #endif
+    """
+    int SPARSE_SOM_HAS_OPENMP
+
+# whether the extension was built with OpenMP (parallel batch algorithm)
+_HAS_OPENMP = SPARSE_SOM_HAS_OPENMP != 0
+
+
 cdef extern from "lib/data.h":
     cdef cppclass CSR:
         CSR()

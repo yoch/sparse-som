@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.numpy }}${{ matrix.openmp == '0' && ' / no OpenMP' || '' }}
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.numpy }}${{ format('{0}', matrix.openmp) == '0' && ' / no OpenMP' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -66,6 +66,13 @@ jobs:
         working-directory: ${{ runner.temp }}
         shell: bash
         run: python -W error::SyntaxWarning -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
+      # the build falls back to sequential code silently when OpenMP is missing
+      - name: Check the OpenMP build
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          SPARSE_SOM_OPENMP: ${{ matrix.openmp || '1' }}
+        run: python -c "import os, sparse_som.som as m; e = os.environ['SPARSE_SOM_OPENMP'] != '0'; print('OpenMP:', m._HAS_OPENMP); assert m._HAS_OPENMP == e, e"
 
   native:
     name: native (C++ library and CLI) / ${{ matrix.os }}
@@ -79,6 +86,11 @@ jobs:
       - name: Install libomp (macOS)
         if: runner.os == 'macOS'
         run: brew install libomp
+      - name: Check the OpenMP flags
+        run: |
+          flags=$(sh src/openmp-flags.sh g++)
+          echo "OpenMP flags: $flags"
+          case "$flags" in *fopenmp*) ;; *) exit 1 ;; esac
       - name: Build the CLI tools
         run: make -C src all
       - name: Native tests
