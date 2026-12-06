@@ -349,8 +349,9 @@ inline double sparse_sqdist_T(const float* vsp, const int* vind, size_t vsz,
         wnz += wj * wj;
     }
     const double off = w2k - wnz;
-    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2k;   // 2^26 E
-    return nz + (off > bound ? off : offsupport_sqsum_T(vind, vsz, W_T, U_stride, k, dim));
+    // 2^26 E; a zero prototype (w2k == 0) has no mass to sum
+    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2k;
+    return nz + (off >= bound ? off : offsupport_sqsum_T(vind, vsz, W_T, U_stride, k, dim));
 }
 
 } // namespace proj_detail
