@@ -197,7 +197,7 @@ Each line contains an instance and is ended by a '\n' character. The pair `<inde
 
 #### Numerical precision
 
-Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` uses the fast formula only: with large norms, distances of close units and distances near 0 are approximate. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
+Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` does the same for the closest units of each sample. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
 
 #### Frozen projection (Python)
 
