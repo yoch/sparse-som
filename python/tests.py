@@ -1017,3 +1017,74 @@ def test_init_from_data_empty_rejected(cls):
     empty = sp.csr_matrix((0, 4), dtype=np.float32)
     with pytest.raises(ValueError, match='empty'):
         cls(2, 2, 4, seed=0).init_from_data(empty)
+########################## toroidal topology ##########################
+
+def ref_toroidal_grid_distance(topol, H, W, y, x, i, j):
+    dy = min(abs(i - y), H - abs(i - y))
+    if topol == topology.HEXA:
+        xa, xb = x + 0.5 * (y % 2), j + 0.5 * (i % 2)
+        dx_raw = abs(xb - xa)
+        dx = min(dx_raw, W - dx_raw)
+        d2 = (dy * math.sqrt(3) / 2) ** 2 + dx ** 2
+        return math.sqrt(d2), d2
+    dx = min(abs(j - x), W - abs(j - x))
+    d2 = dy ** 2 + dx ** 2
+    if topol == topology.CIRC:
+        return math.sqrt(d2), d2
+    return max(dy, dx), d2
+
+
+def ref_toroidal_umatrix(codebook, topol):
+    H, W = codebook.shape[:2]
+    umat = np.zeros((H, W))
+    for y in range(H):
+        for x in range(W):
+            nb = {(i, j) for i in range(H) for j in range(W)
+                  if (i, j) != (y, x) and ref_toroidal_grid_distance(topol, H, W, y, x, i, j)[0] <= 1 + 1e-9}
+            if nb:
+                umat[y, x] = np.mean([np.linalg.norm(codebook[y, x].astype(float) - codebook[i, j])
+                                      for i, j in nb])
+    return umat
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_toroidal_property_and_umatrix(cls, topol):
+    rng = np.random.RandomState(int(topol) + 11)
+    for shape in [(4, 6), (2, 2), (1, 4), (1, 1)]:
+        cb = rng.rand(*shape, 3).astype(_dtype(cls))
+        som = cls(*cb.shape, topol=topol, toroidal=True)
+        assert som.toroidal is True
+        som.codebook = cb
+        np.testing.assert_allclose(som.umatrix, ref_toroidal_umatrix(cb, topol), rtol=1e-6)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_toroidal_hexa_rejects_odd_height(cls):
+    with pytest.raises(ValueError, match='even number of rows'):
+        cls(5, 6, 4, topol=topology.HEXA, toroidal=True)
+    assert cls(1, 4, 4, topol=topology.HEXA, toroidal=True).toroidal is True
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_toroidal_topographic_error_wraps(cls):
+    som = cls(4, 6, 2, topol=topology.RECT, toroidal=True)
+    b = np.array([0, 0, 0], dtype=np.uintp)
+    s = np.array([5, 18, 23], dtype=np.uintp)
+    assert som._topographic_error(b, s, 3) == 0.0
+    planar = cls(4, 6, 2, topol=topology.RECT, toroidal=False)
+    assert planar.toroidal is False
+    assert planar._topographic_error(b, s, 3) == 1.0
+
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_toroidal_grid_distance_matches_reference(topol):
+    H, W = 4, 6
+    for y in range(H):
+        for x in range(W):
+            for i in range(H):
+                for j in range(W):
+                    d, d2 = som_module._grid_distance(topol, y, x, i, j, True, H, W)
+                    rd, rd2 = ref_toroidal_grid_distance(topol, H, W, y, x, i, j)
+                    assert d == pytest.approx(rd, abs=1e-12)
+                    assert d2 == pytest.approx(rd2, abs=1e-12)

@@ -51,6 +51,9 @@ cdef extern from "lib/som.h":
     double c_eucdist "eucdist" (int, int, int, int, double&)
     double c_eucdist_hexa "eucdist_hexa" (int, int, int, int, double&)
     double c_rectdist "rectdist" (int, int, int, int, double&)
+    double c_eucdist_toroidal "eucdist_toroidal" (int, int, int, int, int, int, double&)
+    double c_eucdist_hexa_toroidal "eucdist_hexa_toroidal" (int, int, int, int, int, int, double&)
+    double c_rectdist_toroidal "rectdist_toroidal" (int, int, int, int, int, int, double&)
 
 
 _INT32_MAX = np.iinfo(np.int32).max
@@ -141,7 +144,7 @@ cdef np.ndarray _owned_view(object owner, void* ptr, int typenum, size_t y, size
     return arr
 
 
-def _grid_distance(topol, int y, int x, int i, int j):
+def _grid_distance(topol, int y, int x, int i, int j, bool toroidal=False, int h=0, int w=0):
     """\
     Distance between units (y, x) and (i, j) on the map grid, as used by the
     training cutoff and the topographic error, and the squared distance used
@@ -149,12 +152,20 @@ def _grid_distance(topol, int y, int x, int i, int j):
     """
     cdef double d2 = 0
     cdef double d
-    if topol == topology.CIRC:
-        d = c_eucdist(y, x, i, j, d2)
-    elif topol == topology.HEXA:
-        d = c_eucdist_hexa(y, x, i, j, d2)
+    if toroidal:
+        if topol == topology.CIRC:
+            d = c_eucdist_toroidal(y, x, i, j, h, w, d2)
+        elif topol == topology.HEXA:
+            d = c_eucdist_hexa_toroidal(y, x, i, j, h, w, d2)
+        else:
+            d = c_rectdist_toroidal(y, x, i, j, h, w, d2)
     else:
-        d = c_rectdist(y, x, i, j, d2)
+        if topol == topology.CIRC:
+            d = c_eucdist(y, x, i, j, d2)
+        elif topol == topology.HEXA:
+            d = c_eucdist_hexa(y, x, i, j, d2)
+        else:
+            d = c_rectdist(y, x, i, j, d2)
     return d, d2
 
 
@@ -177,28 +188,47 @@ def _umatrix(som):
     U-matrix: for each unit, the mean Euclidean distance between its
     prototype and the prototypes of its grid neighbors (see
     :func:`_neighbor_offsets`); 0 for a unit without neighbors (1x1 map).
+    Supports both planar and toroidal grids.
     """
     cb = som.codebook       # a view: no copy of the codebook
     H, W = cb.shape[0], cb.shape[1]
     total = np.zeros((H, W))
     count = np.zeros((H, W))
     topol = som.topol
-    for y in range(H):
-        for dy, dx in _neighbor_offsets(topol, y):
-            # each edge once, from its first endpoint (the relation is symmetric)
-            if dy < 0 or (dy == 0 and dx < 0):
-                continue
-            i = y + dy
-            x0, x1 = max(0, -dx), min(W, W - dx)
-            if i >= H or x0 >= x1:
-                continue
-            # one row of edges at a time: working memory O(ncols * dim)
-            diff = np.subtract(cb[y, x0:x1], cb[i, x0 + dx:x1 + dx], dtype=np.float64)
-            dst = np.sqrt(np.einsum('ij,ij->i', diff, diff))
-            total[y, x0:x1] += dst
-            count[y, x0:x1] += 1
-            total[i, x0 + dx:x1 + dx] += dst
-            count[i, x0 + dx:x1 + dx] += 1
+    toroidal = som.toroidal
+    if not toroidal:
+        for y in range(H):
+            for dy, dx in _neighbor_offsets(topol, y):
+                if dy < 0 or (dy == 0 and dx < 0):
+                    continue
+                i = y + dy
+                x0, x1 = max(0, -dx), min(W, W - dx)
+                if i >= H or x0 >= x1:
+                    continue
+                diff = np.subtract(cb[y, x0:x1], cb[i, x0 + dx:x1 + dx], dtype=np.float64)
+                dst = np.sqrt(np.einsum('ij,ij->i', diff, diff))
+                total[y, x0:x1] += dst
+                count[y, x0:x1] += 1
+                total[i, x0 + dx:x1 + dx] += dst
+                count[i, x0 + dx:x1 + dx] += 1
+    else:
+        xs = np.arange(W)
+        for y in range(H):
+            seen = set()
+            for dy, dx in _neighbor_offsets(topol, y):
+                i = (y + dy) % H
+                dx_mod = dx % W
+                # skip self-edges and duplicate wrapped edges on small grids (1xW, Hx1, 2x2)
+                if i == y and dx_mod == 0:
+                    continue
+                if (i, dx_mod) in seen:
+                    continue
+                seen.add((i, dx_mod))
+                js = (xs + dx_mod) % W
+                diff = np.subtract(cb[y, xs], cb[i, js], dtype=np.float64)
+                dst = np.sqrt(np.einsum('ij,ij->i', diff, diff))
+                total[y, xs] += dst
+                count[y, xs] += 1
     umat = np.zeros((H, W))
     np.divide(total, count, out=umat, where=count > 0)
     return umat
@@ -258,7 +288,7 @@ cdef extern from "lib/som.h" namespace "som":
         CIRC = 4
 
     cdef cppclass _BSom "som::BSom":
-        _BSom(size_t, size_t, size_t, topology, int, long long)
+        _BSom(size_t, size_t, size_t, topology, int, long long, bool) except +
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
@@ -270,9 +300,10 @@ cdef extern from "lib/som.h" namespace "som":
         int getverb()
         void setverb(int)
         topology getTopology()
+        bool isToroidal()
 
     cdef cppclass _Som "som::Som":
-        _Som(size_t, size_t, size_t, topology, int, long long)
+        _Som(size_t, size_t, size_t, topology, int, long long, bool) except +
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
@@ -284,6 +315,7 @@ cdef extern from "lib/som.h" namespace "som":
         int getverb()
         void setverb(int)
         topology getTopology()
+        bool isToroidal()
 
 
 cdef class BSom:
@@ -311,8 +343,10 @@ cdef class BSom:
     cdef dict __dict__
     cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
-        self.c_som = new _BSom(h, w, d, topol, verbose, _seed(seed))
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None, bool toroidal=False):
+        if toroidal and topol == topology.HEXA and h > 1 and (h & 1):
+            raise ValueError("toroidal HEXA topology requires an even number of rows (or 1), got %d" % h)
+        self.c_som = new _BSom(h, w, d, topol, verbose, _seed(seed), toroidal)
 
     def __dealloc__(self):
         del self.c_som
@@ -468,6 +502,10 @@ cdef class BSom:
         return self.c_som.getTopology()
 
     @property
+    def toroidal(self):
+        return self.c_som.isToroidal()
+
+    @property
     def codebook(self):
         """\
         The codebook, as a ``(nrows, ncols, dim)`` array of `numpy.single`.
@@ -561,8 +599,10 @@ cdef class Som:
     cdef dict __dict__
     cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
-        self.c_som = new _Som(h, w, d, topol, verbose, _seed(seed))
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None, bool toroidal=False):
+        if toroidal and topol == topology.HEXA and h > 1 and (h & 1):
+            raise ValueError("toroidal HEXA topology requires an even number of rows (or 1), got %d" % h)
+        self.c_som = new _Som(h, w, d, topol, verbose, _seed(seed), toroidal)
 
     def __dealloc__(self):
         del self.c_som
@@ -728,6 +768,10 @@ cdef class Som:
     @property
     def topol(self):
         return self.c_som.getTopology()
+
+    @property
+    def toroidal(self):
+        return self.c_som.isToroidal()
 
     @property
     def codebook(self):
