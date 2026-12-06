@@ -113,6 +113,8 @@ OMP_NUM_THREADS=4 sparse-bsom ...
 
 If undefined one thread per CPU is used.
 
+The results do not depend on the number of threads, nor on the vector instructions (AVX-512, AVX2 or scalar, picked at run time; `SPARSE_SOM_SIMD=scalar` or `avx2` restricts them).
+
 ### Python
 
 

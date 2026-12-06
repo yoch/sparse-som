@@ -99,41 +99,6 @@ Som::~Som()
     delete [] codebook;
 }
 
-static double prod(const float * const vsp, const int * const ind, const size_t vsz, const double * const w)
-{
-    double ret = 0.;
-    for (size_t it=0; it<vsz; ++it)
-    {
-        ret += vsp[it] * w[ind[it]];
-    }
-    return ret;
-}
-
-static double squared(const double * const w, size_t sz)
-{
-    double ret = 0.;
-    for (size_t i=0; i < sz; ++i)
-    {
-        ret += squared(w[i]);
-    }
-    return ret;
-}
-
-/*
-static inline double euclideanDistanceSq(const float * const vsp, const int * const ind, const size_t vsz, const double x2, const double * const w, const double w2, const double wcoeff)
-{
-    return max(0., w2 - 2 * wcoeff * prod(vsp, ind, vsz, w) + x2);
-}
-*/
-
-static inline void partial_update(const float * const vsp, const int * const ind, const size_t n, double * const w, double vcoeff)
-{
-    for (size_t it=0; it<n; ++it)
-    {
-        w[ind[it]] += vsp[it] * vcoeff;
-    }
-}
-
 void Som::init()
 {
     // sequential, so that a given seed gives the same codebook whatever the
@@ -152,119 +117,6 @@ void Som::initFromData(const CSR& data)
     init_codebook_from_data(data, codebook, m_height * m_width, m_dim, m_rng);
 }
 
-void Som::stabilize(size_t k)
-{
-    const double coeff = w_coeff[k];
-    double * const w = codebook + k * m_dim;
-    for (size_t i=0; i < m_dim; ++i)
-    {
-        w[i] *= coeff;
-    }
-    w_coeff[k] = 1.;
-#pragma omp atomic
-    ++NBSTABLES;
-}
-
-
-size_t Som::getBmu(const CSR& data, const size_t n, double& dStar) const
-{
-    const size_t ind = data.indptr[n];
-    const size_t vsz = data.indptr[n+1] - ind;
-    const float * const vsp = &data.data[ind];
-    const int * const vind = &data.indices[ind];
-
-    size_t idx = 0;
-    dStar = DBL_MAX;
-
-
-    for (size_t k=0; k < m_height*m_width; ++k)
-    {
-        //precompute w*v (to be used at update stage)
-        wvprod[k] = prod(vsp, vind, vsz, codebook + k * m_dim);
-
-        // fast squared euclidean dst (invariant by v^2) : w^2 - 2 w.v
-        const double dst = squared_sum[k] - 2 * (wvprod[k] * w_coeff[k]);
-        if (dst < dStar)
-        {
-            idx = k;
-            dStar = dst;
-        }
-    }
-
-    return idx;
-}
-
-void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double alpha, double stdCoeff)
-{
-    const int x = kStar % m_width;
-    const int y = kStar / m_width;
-    // bounding box of the cutoff (topology distance <= radius + 1), the same
-    // set of units as the batch update; HEXA rows are HEX_H apart and shifted
-    // by up to half a cell
-    const double cutoff = radius + 1;
-    const bool hexa = (m_topo == HEXA);
-    const int ri = min<double>(m_height, floor(hexa ? cutoff / HEX_H : cutoff)),
-              rj = min<double>(m_width, floor(hexa ? cutoff + 0.5 : cutoff));
-    const int H = (int)m_height, W = (int)m_width;
-    const bool fullI = m_toroidal && (2 * ri + 1 >= H);
-    const bool fullJ = m_toroidal && (2 * rj + 1 >= W);
-    const int startI = m_toroidal ? (fullI ? 0 : -ri) : max(0, y - ri);
-    const int stopI  = m_toroidal ? (fullI ? H - 1 : ri) : min(H - 1, y + ri);
-    const int startJ = m_toroidal ? (fullJ ? 0 : -rj) : max(0, x - rj);
-    const int stopJ  = m_toroidal ? (fullJ ? W - 1 : rj) : min(W - 1, x + rj);
-    const int ind = data.indptr[n];
-    const int vsz = data.indptr[n+1] - ind;
-    const float * const vsp = &data.data[ind];
-    const int * const vind = &data.indices[ind];
-
-    for (int ii = startI; ii <= stopI; ++ii)
-    {
-        const int i = (m_toroidal && !fullI) ? ((y + ii + H) % H) : ii;
-        for (int jj = startJ; jj <= stopJ; ++jj)
-        {
-            const int j = (m_toroidal && !fullJ) ? ((x + jj + W) % W) : jj;
-            double d2;
-
-            if (gridDist(y, x, i, j, d2) > radius+1)
-                continue;
-
-            const size_t idx = i * m_width + j;
-            const double h = neighborhood(d2, radius, stdCoeff);
-            if (h == 0.)
-                continue;
-
-            const double a = alpha * h;
-            const double b = 1. - a;
-
-            if (b == 0.)
-            {
-                // w_{t+1} = v exactly; the scaled update would divide by zero
-                double * const w = codebook + idx * m_dim;
-                fill_n(w, m_dim, 0.);
-                for (int it=0; it < vsz; ++it)
-                    w[vind[it]] = vsp[it];
-                w_coeff[idx] = 1.;
-                squared_sum[idx] = data._sqsum[n];
-                continue;
-            }
-
-            // calculate and store {w_{t+1}}^2
-            squared_sum[idx] = squared(b) * squared_sum[idx] +
-                               2 * a * b * w_coeff[idx] * wvprod[idx] +
-                               squared(a) * data._sqsum[n];
-
-            w_coeff[idx] *= b;  // do that before using in expression below
-
-            partial_update(vsp, vind, vsz, codebook + idx * m_dim, a / w_coeff[idx]);
-
-            if (w_coeff[idx] < EPSILON)
-            {
-                stabilize(idx);
-            }
-        }
-    }
-}
-
 void Som::getBmus(const CSR& data, size_t * const bmus, double * const dsts, size_t * const second, bool correct) const
 {
     find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
@@ -279,6 +131,9 @@ void Som::train(const CSR& data, size_t tmax,
     // Important: ensure that _sqsum is correctly initialized
     assert (data._sqsum != NULL);
 
+    if (tmax == 0 || data.nrows <= 0)
+        return;
+
     double tm = 0.;
 
     if (m_verbose > 0)
@@ -288,20 +143,20 @@ void Som::train(const CSR& data, size_t tmax,
         tm = get_wall_time();
     }
 
-    // allocate helpers internal arrays
-    squared_sum = new double[m_height * m_width];
-    w_coeff = new double[m_height * m_width];
-    wvprod = new double[m_height * m_width];
+    const size_t nunits = m_height * m_width;
 
-#pragma omp parallel for
-    // Init w^2 before training
-    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
-    {
-        squared_sum[k] = squared(codebook + k * m_dim, m_dim);
-    }
+    // helpers, allocated before the codebook is transposed in place
+    vector<double> squared_sum(nunits);     // {w_k}^2
+    vector<double> w_coeff(nunits, 1.);     // unit k is w_coeff[k] times its stored values
+    vector<double> wvprod(nunits);          // stored w_k . x of the current sample
+    vector<double> upd_coeff(nunits);       // a / w_coeff[k] of the current update
 
-    // init coefficients
-    fill_n(w_coeff, m_height * m_width, 1.);
+    // The codebook is used feature-major (W_T, dim rows of nunits values): a
+    // step reads, then updates, the rows of the sample's features only.
+    // Large codebooks are transposed in place, smaller ones copied.
+    FeatureMajor<double> W_T(codebook, nunits, m_dim);
+    double * const wt = W_T.data();
+    som_simd::col_sqsum(wt, nunits, m_dim, squared_sum.data());
 
     double Qe = 0;
     const size_t percent = max<size_t>(1, tmax / 100);
@@ -333,19 +188,94 @@ void Som::train(const CSR& data, size_t tmax,
             break;
         }
 
-        const size_t k = uidist(m_rng);
+        const size_t n = uidist(m_rng);
+        const int ind = data.indptr[n];
+        const size_t vsz = data.indptr[n+1] - ind;
+        const float * const vsp = &data.data[ind];
+        const int * const vind = &data.indices[ind];
 
-        // Get the best match unit
-        double dStar;
-        const size_t kStar = getBmu(data, k, dStar);
+        // Get the best match unit, with the fast squared euclidean distance
+        // (invariant by v^2): w^2 - 2 w.v
+        som_simd::dot(vsp, vind, vsz, wt, nunits, nunits, wvprod.data());
+        size_t kStar = 0;
+        double dStar = DBL_MAX;
+        for (size_t k=0; k < nunits; ++k)
+        {
+            const double dst = squared_sum[k] - 2 * (wvprod[k] * w_coeff[k]);
+            if (dst < dStar)
+            {
+                kStar = k;
+                dStar = dst;
+            }
+        }
 
-        // Update network
-        update(data, k, kStar, radius, alpha, stdCoeff);
+        // Update the units within the cutoff (topology distance <= radius + 1),
+        // the same set of units as the batch update: w_{t+1} = b w_t + a v is
+        // stored as w_coeff *= b and the stored values += (a / w_coeff) v, one
+        // span of consecutive units at a time
+        size_t span0 = 0, span1 = 0;
+        auto flush = [&]()
+        {
+            for (size_t it=0; it < vsz && span1 > span0; ++it)
+                som_simd::axpy((double) vsp[it], upd_coeff.data() + span0,
+                               wt + (size_t) vind[it] * nunits + span0, span1 - span0);
+            span0 = span1 = 0;
+        };
+        for_each_unit_within(m_topo, m_toroidal, (int) m_height, (int) m_width,
+                             (int) (kStar / m_width), (int) (kStar % m_width), radius + 1,
+                             [&](int i, int j, double d2)
+        {
+            const size_t idx = i * m_width + j;
+            const double h = neighborhood(d2, radius, stdCoeff);
+            if (h == 0.)
+                return;
+
+            const double a = alpha * h;
+            const double b = 1. - a;
+
+            if (b == 0.)
+            {
+                // w_{t+1} = v exactly; the scaled update would divide by zero
+                for (size_t k=0; k < m_dim; ++k)
+                    wt[k * nunits + idx] = 0.;
+                for (size_t it=0; it < vsz; ++it)
+                    wt[(size_t) vind[it] * nunits + idx] = vsp[it];
+                w_coeff[idx] = 1.;
+                squared_sum[idx] = data._sqsum[n];
+                return;
+            }
+
+            // calculate and store {w_{t+1}}^2
+            squared_sum[idx] = squared(b) * squared_sum[idx] +
+                               2 * a * b * w_coeff[idx] * wvprod[idx] +
+                               squared(a) * data._sqsum[n];
+
+            w_coeff[idx] *= b;  // do that before using in expression below
+            upd_coeff[idx] = a / w_coeff[idx];
+
+            if (span1 != idx)
+                flush();
+            if (span1 == span0)
+                span0 = idx;
+            span1 = idx + 1;
+
+            if (w_coeff[idx] < EPSILON)
+            {
+                // stabilize: apply the coefficient to the stored values
+                flush();
+                const double c = w_coeff[idx];
+                for (size_t k=0; k < m_dim; ++k)
+                    wt[k * nunits + idx] *= c;
+                w_coeff[idx] = 1.;
+                ++NBSTABLES;
+            }
+        });
+        flush();
 
         if (m_verbose > 1)
         {
             // correct dStar value
-            dStar += data._sqsum[k];
+            dStar += data._sqsum[n];
             Qe += sqrt(max(0., dStar));
             if (t % percent == 0)
             {
@@ -358,18 +288,16 @@ void Som::train(const CSR& data, size_t tmax,
     }
 
     // stabilize all units
-#pragma omp parallel for \
-    schedule(static,1)
-
-    for (idx_t k=0; k < (idx_t) (m_height * m_width); ++k)
+#pragma omp parallel for schedule(static)
+    for (idx_t k=0; k < (idx_t) m_dim; ++k)
     {
-        stabilize(k);
+        double * const row = wt + (size_t) k * nunits;
+        for (size_t u=0; u < nunits; ++u)
+            row[u] *= w_coeff[u];
     }
+    NBSTABLES += nunits;
 
-    // dealloc internal helpers arrays
-    delete [] squared_sum;
-    delete [] w_coeff;
-    delete [] wvprod;
+    W_T.restore();
 
     if (m_verbose > 0)
     {
@@ -380,11 +308,6 @@ void Som::train(const CSR& data, size_t tmax,
         {
             cout << "  coeffs rescaled " << NBSTABLES << " times" << endl;
         }
-/*
-        // get all BMUs
-        vector<bmu> bmus = getBmus(data);
-        cout << "Quantization Error: " << getQE(bmus) << endl;
-*/
     }
 }
 

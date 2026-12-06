@@ -109,7 +109,8 @@ class NumpyBuildExt(build_ext):
             if use_openmp:
                 cflags.append('/openmp')        # OpenMP 2.0
         else:
-            cflags, ldflags = ['-std=c++11'], []
+            # no fused multiply-add: the same results whatever the SIMD level
+            cflags, ldflags = ['-std=c++11', '-ffp-contract=off'], []
             if use_openmp:
                 for omp_cflags, omp_ldflags in _openmp_candidates():
                     if _check_flags(self.compiler, omp_cflags, omp_ldflags):

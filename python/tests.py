@@ -1387,3 +1387,91 @@ def test_frozen_projector_toroidal(cls, topol):
     f2.bmus(x, tg_error=True)
     assert p2.topographic_error == 0.0 and f2.topographic_error == 1.0
 
+
+########################## BMU search paths and SIMD levels ##########################
+
+# the scores w2 - 2 x.w are computed unit by unit (direct), or on a transposed
+# codebook row by row (rowwise) or by blocks of rows (blocked: at least 64 rows
+# and 32 units); all must give the same results
+BMU_PATHS = [5, 20, 300]
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('nrows', BMU_PATHS)
+def test_precision_invariants_on_all_paths(cls, nrows):
+    # 36 units with norms around big: exact match ranked first with QE 0, and
+    # the second unit (one step away) re-ranked exactly against the others
+    H, W = 6, 6
+    big = 1e8 if cls is Som else 2.0 ** 26
+    step = 1.0 if cls is Som else 8.0
+    cb = np.zeros((H, W, 2))
+    cb[:, :, 0] = big + (np.arange(H * W).reshape(H, W) + 2) * step
+    cb[1, 1] = [big, 0.0]           # unit 7: exact match
+    cb[2, 2] = [big + step, 0.0]    # unit 14: second best
+    som = _make(cls, cb.astype(_dtype(cls)))
+    X = sp.csr_matrix(np.tile([big, 0.0], (nrows, 1)))
+    bmus, seconds, dsts = som._bmus_and_seconds(X)
+    assert np.all(bmus == 7) and np.all(seconds == 14) and np.all(dsts == 0.0)
+    som.bmus(X, qt_error=True)
+    assert som.quantization_error == 0.0
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('nrows', BMU_PATHS)
+def test_exact_matches_in_high_dimension_on_all_paths(cls, nrows):
+    # rows equal to prototypes, in dimension 20003, and twin prototypes (one
+    # value apart by one float step): each row finds its own prototype
+    rng = np.random.RandomState(nrows)
+    D = 20003
+    cb = np.zeros((6, 6, D), dtype=_dtype(cls))
+    flat = cb.reshape(36, D)
+    for u in range(36):
+        cols = rng.choice(D, 400, replace=False)
+        flat[u, cols] = (rng.rand(400) * 1e3).astype(np.float32)    # exact in the float32 rows
+    flat[35] = flat[34]
+    j = np.flatnonzero(flat[34])[0]
+    flat[35, j] = np.nextafter(np.float32(flat[34, j]), np.float32(np.inf))
+    som = _make(cls, cb)
+    units = np.arange(nrows) % 36
+    X = sp.csr_matrix(som.codebook.reshape(36, D)[units].astype(np.float32))
+    bmus, seconds, dsts = som._bmus_and_seconds(X)
+    np.testing.assert_array_equal(bmus, units)
+    np.testing.assert_array_equal(dsts, 0.0)
+    twin = units >= 34
+    np.testing.assert_array_equal(seconds[twin], 69 - units[twin])
+
+
+_LEVEL_SCRIPT = r"""
+import sys, hashlib, numpy as np, scipy.sparse as sp
+from sparse_som import Som, BSom, FrozenProjector, topology
+h = hashlib.sha256()
+for n, D, dens in ((20, 40, 0.3), (300, 500, 0.05)):
+    X = sp.random(n, D, density=dens, format='csr', dtype=np.float32, random_state=n)
+    for cls in (Som, BSom):
+        for topol, toroidal in ((topology.RECT, False), (topology.HEXA, True), (topology.CIRC, True)):
+            som = cls(6, 6, D, topol=topol, toroidal=toroidal, seed=42)
+            if cls is Som:
+                som.train(X, tmax=3 * n, r0=3, rN=0.5)
+            else:
+                som.train(X, epochs=3, r0=3, rN=0.5)
+            h.update(som.codebook.tobytes())
+            for a in som._bmus_and_seconds(X):
+                h.update(np.ascontiguousarray(a).tobytes())
+            proj = FrozenProjector(som.codebook, topol, toroidal)
+            h.update(proj.bmus(X, tg_error=True, qt_error=True).tobytes())
+            h.update(np.array([proj.quantization_error, proj.topographic_error]).tobytes())
+print(h.hexdigest())
+"""
+
+
+def test_simd_levels_and_threads_bit_identical():
+    # SPARSE_SOM_SIMD is read once per process: one process per level
+    import os, subprocess, sys
+    digests = {}
+    for level in ('scalar', 'avx2', 'avx512'):
+        for threads in ('1', '2', '4'):
+            env = dict(os.environ, SPARSE_SOM_SIMD=level, OMP_NUM_THREADS=threads)
+            out = subprocess.run([sys.executable, '-c', _LEVEL_SCRIPT], env=env,
+                                 check=True, capture_output=True, text=True)
+            digests[level, threads] = out.stdout.strip()
+    assert len(set(digests.values())) == 1, digests

@@ -73,6 +73,42 @@ for cli in sparse-som sparse-bsom; do
     check expect_error "even number of rows" "$B/$cli" -i in.txt -l odd.bin -n 6 -W
 done
 
+
+# Parser edge cases: missing values, huge/negative/plus indices, bad tokens, 1 MiB chunk edge
+printf '1 3:\n2 4:1\n' > p_missingval.txt
+printf '1 3: \r\n2 4:1\r\n' > p_missingval_crlf.txt
+printf '1 3:\n' > p_missinglast.txt
+printf '1 99999999999999999999:1\n' > p_hugeidx.txt
+printf '1 -3:1\n' > p_negidx.txt
+printf '1 +3:1\n' > p_plusidx.txt
+printf '1 0:abc\n' > p_badval.txt
+printf '1 0:1.5e\n' > p_badexp.txt
+# 1 MiB file ending exactly with "1 3:\n" at the 1048576-byte chunk boundary
+python3 -c '
+row = b"1 0:1\n"
+tail = b"1 3:\n"
+n = (1048576 - len(tail)) // len(row)
+rem = 1048576 - len(tail) - n * len(row)
+with open("p_chunkedge.txt", "wb") as f:
+    f.write(row * (n - 1))
+    f.write(b"1 0:1" + b"1" * rem + b"\n" + tail)
+' 2>/dev/null || true
+
+for cli in sparse-som sparse-bsom; do
+    check expect_error "bad value ''" "$B/$cli" -i p_missingval.txt -y 1 -x 1
+    check expect_error "bad value ' '" "$B/$cli" -i p_missingval_crlf.txt -y 1 -x 1
+    check expect_error "bad value ''" "$B/$cli" -i p_missinglast.txt -y 1 -x 1
+    check expect_error "bad index -1" "$B/$cli" -i p_hugeidx.txt -y 1 -x 1
+    check expect_error "bad index -3" "$B/$cli" -i p_negidx.txt -y 1 -x 1
+    check expect_error "bad value 'abc'" "$B/$cli" -i p_badval.txt -y 1 -x 1
+    check expect_error "bad index 'e'" "$B/$cli" -i p_badexp.txt -y 1 -x 1
+    "$B/$cli" -i p_plusidx.txt -y 1 -x 1 -o plus.bin >out.txt 2>&1 \
+        || { echo "FAIL: $cli rejected +3:1"; cat out.txt; fails=$((fails+1)); }
+    if [ -f p_chunkedge.txt ]; then
+        check expect_error "bad value ''" "$B/$cli" -i p_chunkedge.txt -y 1 -x 1
+    fi
+done
+
 if [ $fails -ne 0 ]; then
     echo "$fails CLI check(s) failed"
     exit 1
