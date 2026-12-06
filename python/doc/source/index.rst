@@ -58,6 +58,7 @@ classes
     .. automethod:: train(data, epochs=10, r0=0, rN=0.5, std=0.3, cool=cooling.LINEAR)
     .. automethod:: bmus(data, tg_error=False, qt_error=False)
     .. automethod:: activation_map(data)
+    .. automethod:: freeze()
 
 
 .. autoclass:: sparse_som.Som
@@ -66,7 +67,14 @@ classes
     .. automethod:: train(data, tmax=None, r0=None, a0=0.5, rN=0.5, aN=1e-10, std=0.3, rcool=cooling.LINEAR, acool=cooling.LINEAR)
     .. automethod:: bmus(data, tg_error=False, qt_error=False)
     .. automethod:: activation_map(data)
+    .. automethod:: freeze()
 
+
+.. autoclass:: sparse_som.FrozenProjector
+    :members: nrows, ncols, dim, topol, toroidal, memory_bytes
+
+    .. automethod:: bmus(data, tg_error=False, qt_error=False)
+    .. automethod:: from_file(filename, topol=topology.RECT, toroidal=False, dtype=np.float32)
 
 
 Conventions
@@ -213,6 +221,50 @@ distance of 1 cannot be told from 0.
   data. Distances to the other units keep the identity's error, small
   relative to them.
 * The online training ranks the units with the identity only.
+
+
+.. _frozen:
+
+Frozen projection
+-----------------
+
+:meth:`~sparse_som.Som.bmus` computes the squared norms of all the
+prototypes at each call, which costs ``nrows * ncols * dim`` operations
+whatever the number of samples: projecting one sample at a time on a large
+map is slow. :meth:`~sparse_som.Som.freeze` returns a
+:class:`~sparse_som.FrozenProjector`, a read-only snapshot that keeps those
+norms and a transposed copy of the codebook, so a call only reads the
+codebook columns of the nonzero features of its samples::
+
+    proj = som.freeze()
+    bmu = proj.bmus(x)      # x: a 1-row CSR matrix
+
+Its :meth:`~sparse_som.FrozenProjector.bmus` gives the same units, second
+units and errors as the map's (:ref:`precision`). On ``news20.scale``
+(62061 features), one sample takes a few microseconds instead of several
+milliseconds on an 8x8 map, and about 35 microseconds instead of 0.2 s on a
+40x40 map.
+
+The snapshot is independent of the map: later writes to
+:attr:`~sparse_som.Som.codebook` or training do not change it, and it stays
+valid after the map is deleted. Freeze the map again to project with the
+new codebook. It uses as much memory as the codebook itself (float64 for
+:class:`~sparse_som.Som`, float32 for :class:`~sparse_som.BSom`) plus one
+float64 norm per unit (see
+:attr:`~sparse_som.FrozenProjector.memory_bytes`), on top of the map's own
+codebook while both exist.
+
+A projector does not need a map. It can be built from a codebook array of
+shape ``(nrows, ncols, dim)``, kept in float32 if it is float32 and
+converted to float64 otherwise, or from a codebook file written by the
+command-line tools, read by chunks straight into the projector, so that the
+codebook is never held twice in memory::
+
+    proj = FrozenProjector(codebook, topology.HEXA)
+    proj = FrozenProjector.from_file('codebook.bin', topology.HEXA)
+
+The file does not store the topology nor whether the map is toroidal: give
+them as for the map, as they are used by the topographic error.
 
 
 Submodules

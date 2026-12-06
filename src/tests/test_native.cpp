@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -325,6 +326,150 @@ static void test_init_from_data()
     remove("test_init.txt");
 }
 
+/////////////////////////////// #25: frozen projector ///////////////////////////////
+
+template<class SOM, class D>
+static void test_frozen_projector()
+{
+    write_file("test_proj.txt",
+               "a 0:3 1:4\n"
+               "b 0:1 2:5\n"
+               "c 1:2 3:7\n"
+               "d 0:3 1:4\n");
+    dataset ds("test_proj.txt");
+
+    SOM s(2, 3, ds.ncols, som::HEXA, 0, 42);
+    auto* proj = s.freeze();
+
+    // Exact equivalence with getBmus (both full diagnostics and bmus-only)
+    vector<size_t> b_ref(ds.nrows), s_ref(ds.nrows), b_p(ds.nrows), s_p(ds.nrows), b_min(ds.nrows);
+    vector<D> d_ref(ds.nrows), d_p(ds.nrows);
+    s.getBmus(ds, b_ref.data(), d_ref.data(), s_ref.data(), true);
+    proj->getBmus(ds, b_p.data(), d_p.data(), s_p.data(), true);
+    proj->getBmus(ds, b_min.data(), (D*)nullptr, nullptr, false);
+
+    for (int i = 0; i < ds.nrows; ++i)
+    {
+        CHECK(b_p[i] == b_ref[i]);
+        CHECK(b_min[i] == b_ref[i]);
+        CHECK(s_p[i] == s_ref[i]);
+        CHECK(fabs((double)d_p[i] - (double)d_ref[i]) < 1e-6);
+    }
+    CHECK(fabs(proj->topographicError(b_p.data(), s_p.data(), ds.nrows)
+               - s.topographicError(b_ref.data(), s_ref.data(), ds.nrows)) < 1e-12);
+
+    // Immutability: mutating source codebook does NOT affect frozen snapshot
+    for (size_t k = 0; k < 6 * (size_t)ds.ncols; ++k)
+        s._codebookptr()[k] = 9999.0;
+
+    vector<size_t> b_after(ds.nrows);
+    proj->getBmus(ds, b_after.data(), (D*)nullptr, nullptr, false);
+    for (int i = 0; i < ds.nrows; ++i)
+        CHECK(b_after[i] == b_ref[i]);
+
+    delete proj;
+    remove("test_proj.txt");
+}
+
+// a projector built from the map, from its codebook in memory and from its
+// codebook file gives the same results, with no padding (memoryBytes); the
+// file is read by chunks of SOM_PROJ_IO_CHUNK values (tiny in `make test`):
+// whole units when dim fits in a chunk, pieces of a unit otherwise
+template<class SOM, class T>
+static void check_projector_sources(size_t h, size_t w, size_t dim, som::topology topo, bool toroidal)
+{
+    string content;
+    srand(7);
+    for (int i = 0; i < 300; ++i) {
+        content += "x";
+        for (size_t j = 0; j < dim; ++j)
+            if (rand() % 4 == 0 || j == (size_t)i % dim)   // at least one value per row
+                content += " " + to_string(j) + ":" + float_str((float)(rand() % 1000) / 100.f);
+        content += "\n";
+    }
+    write_file("test_src.txt", content);
+    dataset ds("test_src.txt");
+    SOM s(h, w, dim, topo, 0, 11, toroidal);
+    s.dump("test_src.bin", true);
+    SOM loaded("test_src.bin", topo, 0, -1, toroidal);    // float32 values, as in the file
+
+    som::Projector<T>* from_map = loaded.freeze();
+    som::Projector<T> from_ptr(loaded._codebookptr(), h, w, dim, topo, toroidal);
+    som::Projector<T> from_file("test_src.bin", topo, toroidal);
+    som::Projector<float> from_file_f("test_src.bin", topo, toroidal);
+    const size_t n = ds.nrows, nunits = h * w;
+    CHECK(from_file.memoryBytes() == nunits * dim * sizeof(T) + nunits * sizeof(double));
+    CHECK(from_file.gety() == h && from_file.getx() == w && from_file.getz() == dim);
+    CHECK(from_file.getTopologyVal() == (int)topo && from_file.isToroidal() == toroidal);
+
+    vector<size_t> b0(n), s0(n), b(n), sec(n);
+    vector<T> d0(n), d(n);
+    loaded.getBmus(ds, b0.data(), d0.data(), s0.data(), true);
+    const double te0 = loaded.topographicError(b0.data(), s0.data(), n);
+    const som::Projector<T>* projs[] = {from_map, &from_ptr, &from_file};
+    for (const som::Projector<T>* p : projs) {
+        p->getBmus(ds, b.data(), d.data(), sec.data(), true);
+        for (size_t i = 0; i < n; ++i) {
+            CHECK(b[i] == b0[i]);
+            CHECK(sec[i] == s0[i]);
+            CHECK(fabs((double)d[i] - (double)d0[i]) <= 1e-5 * (1. + fabs((double)d0[i])));
+        }
+        CHECK(p->topographicError(b.data(), sec.data(), n) == te0);
+    }
+    // a float projector of the same file: the same winners
+    vector<float> df(n);
+    from_file_f.getBmus(ds, b.data(), df.data(), sec.data(), true);
+    for (size_t i = 0; i < n; ++i)
+        CHECK(b[i] == b0[i]);
+    delete from_map;
+    remove("test_src.txt");
+    remove("test_src.bin");
+}
+
+template<class SOM, class T>
+static void test_projector_sources()
+{
+    // 81 units: vector blocks of 64, 16 or 8 units and a scalar tail;
+    // dim 37 is read by pieces of units, dims 3 and 10 by whole units
+    check_projector_sources<SOM, T>(9, 9, 37, som::RECT, false);
+    check_projector_sources<SOM, T>(4, 5, 3, som::HEXA, true);
+    check_projector_sources<SOM, T>(1, 3, 10, som::CIRC, false);
+}
+
+static void test_projector_file_errors()
+{
+    string err;
+    try { som::Projector<float> p("no_such_codebook.bin", som::RECT); }
+    catch (const std::runtime_error& e) { err = e.what(); }
+    CHECK(err == "unable to open no_such_codebook.bin");
+
+    write_file("test_bad.bin", "2 x 3\n");
+    err.clear();
+    try { som::Projector<double> p("test_bad.bin", som::RECT); }
+    catch (const std::runtime_error& e) { err = e.what(); }
+    CHECK(err == "bad header in test_bad.bin");
+
+    // 2 x 2 x 3 values announced, 11 present
+    write_file("test_bad.bin", "2 2 3\n" + string(11 * sizeof(float), '\0'));
+    err.clear();
+    try { som::Projector<float> p("test_bad.bin", som::RECT); }
+    catch (const std::runtime_error& e) { err = e.what(); }
+    CHECK(err == "incomplete codebook in test_bad.bin");
+
+    // toroidal HEXA needs an even number of rows
+    write_file("test_bad.bin", "3 2 1\n" + string(6 * sizeof(float), '\0'));
+    err.clear();
+    try { som::Projector<float> p("test_bad.bin", som::HEXA, true); }
+    catch (const std::invalid_argument& e) { err = e.what(); }
+    CHECK(err.find("even number of rows") != string::npos);
+    err.clear();
+    const float cb[6] = {0, 0, 0, 0, 0, 0};
+    try { som::Projector<float> p(cb, 3, 2, 1, som::HEXA, true); }
+    catch (const std::invalid_argument& e) { err = e.what(); }
+    CHECK(err.find("even number of rows") != string::npos);
+    remove("test_bad.bin");
+}
+
 /////////////////////////////// toroidal topology ///////////////////////////////
 
 static void test_toroidal_distances()
@@ -519,6 +664,11 @@ int main()
     test_normalize();
     test_init_from_data<som::Som>();
     test_init_from_data<som::BSom>();
+    test_frozen_projector<som::Som, double>();
+    test_frozen_projector<som::BSom, float>();
+    test_projector_sources<som::Som, double>();
+    test_projector_sources<som::BSom, float>();
+    test_projector_file_errors();
     test_toroidal_distances();
     test_toroidal_som_behavior<som::Som>();
     test_toroidal_som_behavior<som::BSom>();

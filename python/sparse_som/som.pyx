@@ -5,7 +5,9 @@ cimport cython
 cimport numpy as np
 from cython cimport view
 from libcpp cimport bool
+from libcpp.string cimport string
 import math
+import os
 import numpy as np
 import scipy.sparse
 
@@ -408,11 +410,36 @@ cdef extern from "lib/som.h" namespace "som":
         HEXA = 6
         CIRC = 4
 
+    cdef cppclass _ProjectorF "som::Projector<float>":
+        _ProjectorF(const float *, size_t, size_t, size_t, topology, bool) except +
+        _ProjectorF(const string&, topology, bool) except +
+        void getBmus(const CSR&, size_t *, float *, size_t *, bool)
+        double topographicError(const size_t *, const size_t *, size_t)
+        size_t getx()
+        size_t gety()
+        size_t getz()
+        int getTopologyVal()
+        bool isToroidal()
+        size_t memoryBytes()
+
+    cdef cppclass _ProjectorD "som::Projector<double>":
+        _ProjectorD(const double *, size_t, size_t, size_t, topology, bool) except +
+        _ProjectorD(const string&, topology, bool) except +
+        void getBmus(const CSR&, size_t *, double *, size_t *, bool)
+        double topographicError(const size_t *, const size_t *, size_t)
+        size_t getx()
+        size_t gety()
+        size_t getz()
+        int getTopologyVal()
+        bool isToroidal()
+        size_t memoryBytes()
+
     cdef cppclass _BSom "som::BSom":
         _BSom(size_t, size_t, size_t, topology, int, long long, bool) except +
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
+        _ProjectorF* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
         size_t getx()
         size_t gety()
@@ -428,6 +455,7 @@ cdef extern from "lib/som.h" namespace "som":
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
+        _ProjectorD* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
         size_t getx()
         size_t gety()
@@ -557,7 +585,21 @@ cdef class BSom:
         that direct distance (see :ref:`precision`). The data are used as
         float32.
         """
-        bmus, seconds, mdst = self._bmus_and_seconds(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[float, ndim=1] mdst
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef float* dsts_ptr = NULL
+        cdef size_t* sec_ptr = NULL
+        if qt_error:
+            mdst = np.empty(m.nrows, dtype=np.single)
+            dsts_ptr = <float*> mdst.data
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, <bint> qt_error)
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -567,6 +609,20 @@ cdef class BSom:
         else:
             self.quantization_error = None
         return self._to_bmus(bmus)
+
+    def freeze(self):
+        """\
+        Return an immutable :class:`FrozenProjector` snapshot of this map for
+        low-latency single-query and small-batch projection.
+
+        Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
+        affect the returned projector. The projector holds its own copy of the
+        codebook (as much memory as the map's codebook, see :ref:`frozen`).
+        """
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        proj.c_proj_f = self.c_som.freeze()
+        proj.c_proj_d = NULL
+        return proj
 
     def _bmus_and_seconds(self, data):
         W = _working_csr(data, self.c_som.getz())
@@ -829,7 +885,21 @@ cdef class Som:
         that direct distance (see :ref:`precision`). The data are used as
         float32.
         """
-        bmus, seconds, mdst = self._bmus_and_seconds(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[double, ndim=1] mdst
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef double* dsts_ptr = NULL
+        cdef size_t* sec_ptr = NULL
+        if qt_error:
+            mdst = np.empty(m.nrows, dtype=np.double)
+            dsts_ptr = <double*> mdst.data
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, <bint> qt_error)
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -839,6 +909,20 @@ cdef class Som:
         else:
             self.quantization_error = None
         return self._to_bmus(bmus)
+
+    def freeze(self):
+        """\
+        Return an immutable :class:`FrozenProjector` snapshot of this map for
+        low-latency single-query and small-batch projection.
+
+        Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
+        affect the returned projector. The projector holds its own copy of the
+        codebook (as much memory as the map's codebook, see :ref:`frozen`).
+        """
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        proj.c_proj_f = NULL
+        proj.c_proj_d = self.c_som.freeze()
+        return proj
 
     def _bmus_and_seconds(self, data):
         W = _working_csr(data, self.c_som.getz())
@@ -970,3 +1054,170 @@ cdef class Som:
     @verbose.setter
     def verbose(self, int v):
         self.c_som.setverb(v)
+
+
+cdef class FrozenProjector:
+    """\
+    FrozenProjector(codebook, topol=topology.RECT, toroidal=False)
+
+    Read-only projector of samples onto a fixed codebook, for fast
+    single-query and small-batch BMU projection (see :ref:`frozen`).
+
+    It holds its own transposed copy of the codebook and the prototype norms,
+    in an immutable private buffer: later changes to the source cannot make
+    it stale. It is built:
+
+    - from a map, with :meth:`Som.freeze` or :meth:`BSom.freeze`;
+    - from a codebook array, with this constructor;
+    - from a codebook file, with :meth:`from_file`, without loading the
+      codebook first.
+
+    :param codebook: the prototypes, an array of shape (nrows, ncols, dim);
+        float32 values are kept in float32 (as :class:`BSom`), any other real
+        type is converted to float64 (as :class:`Som`)
+    :param topol: the topology of the map's grid
+    :type topol: topology
+    :param toroidal: whether the grid wraps around its edges (see
+        :ref:`toroidal`)
+    """
+
+    cdef _ProjectorF* c_proj_f
+    cdef _ProjectorD* c_proj_d
+    cdef dict __dict__
+    cdef object __weakref__
+
+    def __cinit__(self):
+        self.c_proj_f = NULL
+        self.c_proj_d = NULL
+
+    def __dealloc__(self):
+        self._release()
+
+    cdef _release(self):
+        if self.c_proj_f != NULL:
+            del self.c_proj_f
+            self.c_proj_f = NULL
+        if self.c_proj_d != NULL:
+            del self.c_proj_d
+            self.c_proj_d = NULL
+
+    def __init__(self, codebook, topol=topology.RECT, toroidal=False):
+        cb = np.asarray(codebook)
+        if cb.dtype.kind not in 'biuf':
+            raise TypeError('codebook must hold real numbers, got dtype %s' % cb.dtype)
+        if cb.ndim != 3 or 0 in cb.shape:
+            raise ValueError('codebook must be a non-empty (nrows, ncols, dim) array, got shape %s'
+                             % (cb.shape,))
+        topol = topology(topol)
+        cdef np.ndarray[float, ndim=3, mode='c'] cf
+        cdef np.ndarray[double, ndim=3, mode='c'] cd
+        self._release()
+        if cb.dtype == np.float32:
+            cf = np.ascontiguousarray(cb)
+            self.c_proj_f = new _ProjectorF(&cf[0, 0, 0], cb.shape[0], cb.shape[1], cb.shape[2],
+                                            topol, <bint> toroidal)
+        else:
+            cd = np.ascontiguousarray(cb, dtype=np.float64)
+            self.c_proj_d = new _ProjectorD(&cd[0, 0, 0], cb.shape[0], cb.shape[1], cb.shape[2],
+                                            topol, <bint> toroidal)
+
+    @classmethod
+    def from_file(cls, filename, topol=topology.RECT, toroidal=False, dtype=np.float32):
+        """\
+        Build a projector from a codebook file, as written by the CLI tools
+        (``-o``) or ``dump`` in C++, reading it by chunks straight into the
+        projector: the codebook is never held twice in memory.
+
+        The file stores float32 values; with ``dtype=np.float64`` they are
+        stored as float64, as :class:`Som` would load them.
+
+        :param filename: path of the codebook file
+        :param topol: the topology of the map's grid (not stored in the file)
+        :type topol: topology
+        :param toroidal: whether the grid wraps around its edges (not stored
+            in the file either)
+        :param dtype: ``np.float32`` (default) or ``np.float64``
+        :raises OSError: if the file cannot be opened, or has a bad header or
+            fewer values than its header announces
+        """
+        dtype = np.dtype(dtype)
+        if dtype not in (np.float32, np.float64):
+            raise ValueError('dtype must be float32 or float64, got %s' % dtype)
+        topol = topology(topol)
+        cdef string path = os.fsencode(filename)
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        try:
+            if dtype == np.float32:
+                proj.c_proj_f = new _ProjectorF(path, topol, <bint> toroidal)
+            else:
+                proj.c_proj_d = new _ProjectorD(path, topol, <bint> toroidal)
+        except RuntimeError as e:
+            raise OSError(str(e)) from None
+        return proj
+
+    def _to_bmus(self, bmus):
+        YX = np.unravel_index(bmus, (self.nrows, self.ncols))
+        return np.vstack(YX).transpose()
+
+    def bmus(self, data, tg_error=False, qt_error=False):
+        """\
+        Project sparse rows onto the frozen map, computing only requested
+        outputs (``tg_error`` and/or ``qt_error``).
+        """
+        W = _working_csr(data, self.dim)
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef size_t* sec_ptr = NULL
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+
+        cdef np.ndarray[float, ndim=1] mdst_f
+        cdef np.ndarray[double, ndim=1] mdst_d
+        cdef float* dsts_f = NULL
+        cdef double* dsts_d = NULL
+
+        if self.c_proj_f != NULL:
+            if qt_error:
+                mdst_f = np.empty(m.nrows, dtype=np.single)
+                dsts_f = <float*> mdst_f.data
+            self.c_proj_f.getBmus(m, <size_t*> bmus.data, dsts_f, sec_ptr, <bint> qt_error)
+            self.topographic_error = self.c_proj_f.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
+            self.quantization_error = np.sqrt(mdst_f, out=mdst_f).mean() if qt_error else None
+        else:
+            if qt_error:
+                mdst_d = np.empty(m.nrows, dtype=np.double)
+                dsts_d = <double*> mdst_d.data
+            self.c_proj_d.getBmus(m, <size_t*> bmus.data, dsts_d, sec_ptr, <bint> qt_error)
+            self.topographic_error = self.c_proj_d.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
+            self.quantization_error = np.sqrt(mdst_d, out=mdst_d).mean() if qt_error else None
+
+        return self._to_bmus(bmus)
+
+    @property
+    def nrows(self):
+        return self.c_proj_f.gety() if self.c_proj_f != NULL else self.c_proj_d.gety()
+
+    @property
+    def ncols(self):
+        return self.c_proj_f.getx() if self.c_proj_f != NULL else self.c_proj_d.getx()
+
+    @property
+    def dim(self):
+        return self.c_proj_f.getz() if self.c_proj_f != NULL else self.c_proj_d.getz()
+
+    @property
+    def topol(self):
+        cdef int v = self.c_proj_f.getTopologyVal() if self.c_proj_f != NULL else self.c_proj_d.getTopologyVal()
+        return topology(v)
+
+    @property
+    def toroidal(self):
+        """Whether the grid of the source map wraps around its edges (see :ref:`toroidal`)."""
+        return self.c_proj_f.isToroidal() if self.c_proj_f != NULL else self.c_proj_d.isToroidal()
+
+    @property
+    def memory_bytes(self):
+        return self.c_proj_f.memoryBytes() if self.c_proj_f != NULL else self.c_proj_d.memoryBytes()

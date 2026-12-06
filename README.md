@@ -199,6 +199,10 @@ Each line contains an instance and is ended by a '\n' character. The pair `<inde
 
 Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` does the same for the closest units of each sample. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
 
+#### Frozen projection (Python)
+
+`bmus` recomputes the norms of all the prototypes at each call, so projecting samples one at a time on a large map is slow. `som.freeze()` returns a read-only `FrozenProjector` that caches them with a transposed copy of the codebook: `proj.bmus(x)` gives the same results as `som.bmus(x)`, in microseconds instead of milliseconds for a single sample. The snapshot is not affected by later changes or training of the map, and uses as much memory as the codebook. A projector can also be built without a map, from a codebook array (`FrozenProjector(codebook, topol)`) or from a codebook file written by the CLI tools (`FrozenProjector.from_file(path, topol)`), which is read by chunks so that the codebook is never held twice in memory. See the [frozen projection notes](https://sparse-som.readthedocs.io/en/latest/#frozen).
+
 
 ### Python documentation
 

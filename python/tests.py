@@ -1149,6 +1149,140 @@ def test_init_from_data_empty_rejected(cls):
     empty = sp.csr_matrix((0, 4), dtype=np.float32)
     with pytest.raises(ValueError, match='empty'):
         cls(2, 2, 4, seed=0).init_from_data(empty)
+########################## frozen projector (#25) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_frozen_projector_equivalence_and_isolation(cls, topol):
+    X = sp.random(60, 20, density=0.3, format='csr', dtype='f', random_state=0)
+    som = cls(3, 4, 20, topol=topol, seed=42)
+    proj = som.freeze()
+    assert proj.nrows == 3 and proj.ncols == 4 and proj.dim == 20 and proj.topol == topol
+    assert proj.memory_bytes > 0
+
+    ref_bmus = som.bmus(X, tg_error=True, qt_error=True)
+    ref_te, ref_qe = som.topographic_error, som.quantization_error
+
+    # Full diagnostics match exactly
+    p_bmus = proj.bmus(X, tg_error=True, qt_error=True)
+    np.testing.assert_array_equal(p_bmus, ref_bmus)
+    assert proj.topographic_error == pytest.approx(ref_te, abs=1e-12)
+    assert proj.quantization_error == pytest.approx(ref_qe, rel=1e-6, abs=1e-6)
+
+    # Single-row queries without diagnostics match bulk projection
+    p_bmus_min = proj.bmus(X)
+    np.testing.assert_array_equal(p_bmus_min, ref_bmus)
+    assert proj.topographic_error is None and proj.quantization_error is None
+    for i in range(10):
+        np.testing.assert_array_equal(proj.bmus(X[i:i+1]), ref_bmus[i:i+1])
+
+    # Mutating writable codebook view, setter, or retraining cannot stale the frozen snapshot
+    som.codebook[0, 0, 0] = 1e6
+    som.codebook = np.zeros_like(som.codebook)
+    if cls is Som:
+        som.train(X, tmax=50)
+    else:
+        som.train(X, epochs=2)
+    np.testing.assert_array_equal(proj.bmus(X), ref_bmus)
+
+    # A codebook is required
+    with pytest.raises(TypeError):
+        FrozenProjector()
+
+
+def _write_codebook(path, cb):
+    # the binary codebook format of the CLI tools: a text header, then float32 values
+    with open(path, 'wb') as f:
+        f.write(('%d %d %d\n' % cb.shape).encode())
+        f.write(np.ascontiguousarray(cb, dtype=np.float32).tobytes())
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('toroidal', [False, True])
+def test_frozen_projector_from_codebook_and_file(cls, topol, toroidal, tmp_path):
+    # 81 units (SIMD blocks and a scalar tail), codebook values exact in float32
+    X = sp.random(200, 30, density=0.3, format='csr', dtype='f', random_state=4)
+    rows = 10 if topol == topology.HEXA and toroidal else 9
+    som = cls(rows, 9, 30, topol=topol, toroidal=toroidal, seed=5)
+    som.codebook = som.codebook.astype(np.float32)
+    ref = som.freeze()
+    ref_bmus = ref.bmus(X, tg_error=True, qt_error=True)
+    path = tmp_path / 'cb.bin'
+    _write_codebook(path, som.codebook)
+    dtype = _dtype(cls)
+    projs = [FrozenProjector(som.codebook, topol, toroidal),
+             FrozenProjector.from_file(path, topol, toroidal, dtype=dtype),
+             FrozenProjector.from_file(str(path), topol=topol, toroidal=toroidal, dtype=dtype)]
+    nunits = rows * 9
+    for proj in projs:
+        assert (proj.nrows, proj.ncols, proj.dim) == (rows, 9, 30)
+        assert proj.topol == topol and proj.toroidal == toroidal
+        # no padding: the transposed codebook and one float64 norm per unit
+        assert proj.memory_bytes == nunits * 30 * np.dtype(dtype).itemsize + nunits * 8
+        np.testing.assert_array_equal(proj.bmus(X, tg_error=True, qt_error=True), ref_bmus)
+        assert proj.topographic_error == ref.topographic_error
+        assert proj.quantization_error == ref.quantization_error
+    # float32 from the file by default, whatever the engine
+    f32 = FrozenProjector.from_file(path, topol, toroidal)
+    assert f32.memory_bytes == nunits * 30 * 4 + nunits * 8
+    np.testing.assert_array_equal(f32.bmus(X), ref_bmus)
+
+
+def test_frozen_projector_codebook_types():
+    cb = np.arange(24).reshape(2, 3, 4)
+    proj = FrozenProjector(cb)                   # integers: float64
+    assert proj.memory_bytes == 6 * 4 * 8 + 6 * 8 and proj.topol == topology.RECT
+    assert not proj.toroidal
+    assert FrozenProjector(cb.astype(np.float32)).memory_bytes == 6 * 4 * 4 + 6 * 8
+    # non-contiguous input is copied
+    t = np.asfortranarray(cb.astype(np.float64))
+    X = sp.csr_matrix(np.array([[0, 0, 0, 0], [12, 13, 14, 15]], dtype=np.float32))
+    np.testing.assert_array_equal(FrozenProjector(t).bmus(X), [[0, 0], [1, 0]])
+    with pytest.raises(ValueError, match='shape'):
+        FrozenProjector(cb.reshape(6, 4))
+    with pytest.raises(ValueError, match='shape'):
+        FrozenProjector(np.zeros((2, 0, 3)))
+    with pytest.raises(TypeError, match='real numbers'):
+        FrozenProjector(cb.astype(complex))
+    with pytest.raises(ValueError, match='even number of rows'):
+        FrozenProjector(np.zeros((3, 2, 1)), topology.HEXA, toroidal=True)
+
+
+def test_frozen_projector_file_errors(tmp_path):
+    with pytest.raises(OSError, match='unable to open'):
+        FrozenProjector.from_file(tmp_path / 'missing.bin')
+    bad = tmp_path / 'bad.bin'
+    bad.write_bytes(b'2 x 3\n')
+    with pytest.raises(OSError, match='bad header'):
+        FrozenProjector.from_file(bad)
+    bad.write_bytes(b'2 2 3\n' + bytes(11 * 4))
+    with pytest.raises(OSError, match='incomplete codebook'):
+        FrozenProjector.from_file(bad)
+    bad.write_bytes(b'3 2 1\n' + bytes(6 * 4))
+    with pytest.raises(ValueError, match='even number of rows'):
+        FrozenProjector.from_file(bad, topology.HEXA, toroidal=True)
+    with pytest.raises(ValueError, match='dtype'):
+        FrozenProjector.from_file(bad, dtype=np.int32)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', [(1e8, 1.0), (1.0, 2.0 ** -28)])
+def test_frozen_projector_off_support_mass(cls, big, step):
+    # w2 minus the squares on the row's columns cancels: summed directly
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    som = cls(1, 2, 2)
+    som.codebook = np.array([[[big, step], [big, 0.0]]])
+    proj = som.freeze()
+    np.testing.assert_array_equal(proj.bmus(X, qt_error=True), [[0, 1]])
+    assert proj.quantization_error == 0.0
+    one = cls(1, 1, 2)
+    one.codebook = np.array([[[big, step]]])
+    proj = one.freeze()
+    proj.bmus(X, qt_error=True)
+    assert proj.quantization_error == step
+
+
 ########################## toroidal topology ##########################
 
 def ref_toroidal_grid_distance(topol, H, W, y, x, i, j):
@@ -1225,3 +1359,31 @@ def test_toroidal_grid_distance_matches_reference(topol):
 def test_toroidal_grid_distance_needs_grid_size():
     with pytest.raises(ValueError, match='grid size'):
         som_module._grid_distance(topology.RECT, 0, 0, 2, 3, True)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_frozen_projector_toroidal(cls, topol):
+    # the topographic error uses the wrapped grid distance of the source map
+    X = sp.random(80, 6, density=0.5, format='csr', dtype='f', random_state=2)
+    som = cls(4, 6, 6, topol=topol, toroidal=True, seed=3)
+    som.train(X, 2)
+    proj = som.freeze()
+    assert proj.toroidal is True and cls(2, 2, 6).freeze().toroidal is False
+    bmus = som.bmus(X, tg_error=True, qt_error=True)
+    np.testing.assert_array_equal(proj.bmus(X, tg_error=True, qt_error=True), bmus)
+    assert proj.topographic_error == som.topographic_error
+    # units at opposite edges are neighbors on the torus only
+    som2 = cls(4, 6, 2, topol=topol, toroidal=True)
+    cb = np.full((4, 6, 2), 100.0)
+    cb[0, 0] = [1, 0]
+    cb[0, 5] = [0.9, 0]
+    som2.codebook = cb
+    flat = cls(4, 6, 2, topol=topol)
+    flat.codebook = cb
+    x = sp.csr_matrix(np.array([[1.0, 0.0]], dtype=np.float32))
+    p2, f2 = som2.freeze(), flat.freeze()
+    p2.bmus(x, tg_error=True)
+    f2.bmus(x, tg_error=True)
+    assert p2.topographic_error == 0.0 and f2.topographic_error == 1.0
+
