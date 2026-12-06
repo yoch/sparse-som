@@ -370,6 +370,41 @@ static void test_frozen_projector()
     remove("test_proj.txt");
 }
 
+/////////////////////////////// off-support mass ///////////////////////////////
+
+template<class SOM>
+static void test_offsupport_mass()
+{
+    // w2 - (squares on the row's columns) cancels: (1e8, 1) vs (1e8, 0)
+    write_file("test_off.txt", "a 0:100000000\n");
+    dataset ds("test_off.txt");
+    SOM s(1, 2, 2);
+    const double cb[] = {1e8, 1., 1e8, 0.};
+    copy(cb, cb + 4, s._codebookptr());
+    size_t bmu, second;
+    typename std::remove_pointer<decltype(s._codebookptr())>::type dst;
+    s.getBmus(ds, &bmu, &dst, &second, true);
+    CHECK(bmu == 1 && second == 0 && dst == 0);
+
+    SOM one(1, 1, 2);
+    copy(cb, cb + 2, one._codebookptr());
+    one.getBmus(ds, &bmu, &dst, NULL, true);
+    CHECK(bmu == 0 && dst == 1);
+    remove("test_off.txt");
+
+    // a zero prototype: distance |x|^2, no mass outside the row's columns
+    const int c0[] = {1};
+    const float x0[] = {3.f};
+    const double zero[] = {0., 0., 0.};
+    CHECK(sparse_sqdist(x0, c0, 1, zero, 0., 3) == 9.);
+
+    // columns in any order
+    const int cols[] = {3, 0};
+    const double w[] = {1e8, 2., 3., 1e8, 4.};
+    CHECK(offsupport_sqsum(cols, 2, w, 5) == 4. + 9. + 16.);
+    CHECK(offsupport_sqsum(cols, 0, w, 5) == 2e16 + 4. + 9. + 16.);
+}
+
 int main()
 {
     test_codebook_io<som::Som>();
@@ -382,6 +417,8 @@ int main()
     test_init_from_data<som::BSom>();
     test_frozen_projector<som::Som, double>();
     test_frozen_projector<som::BSom, float>();
+    test_offsupport_mass<som::Som>();
+    test_offsupport_mass<som::BSom>();
 
     if (failures)
     {
