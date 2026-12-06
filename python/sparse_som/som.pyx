@@ -301,7 +301,8 @@ cdef class BSom:
     :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
-    :param seed: seed of the map's random generator (initial codebook),
+    :param seed: seed of the map's random generator (initial codebook, also
+        when sampled by :meth:`init_from_data`),
         for reproducible results; `None` (default) draws a fresh seed
     :type seed: int or None
     """
@@ -354,6 +355,9 @@ cdef class BSom:
         :type std: float
         :param cool: cooling strategy (exponential cooling needs ``rN > 0``)
         :type cool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
+        :param init: `None` (default) to train from the current codebook, or
+            ``'sample'`` to first call :meth:`init_from_data` on `data`
+        :type init: str or None
         """
         if r0 == 0:
             r0 = min(self.c_som.gety(), self.c_som.getx()) / 2
@@ -547,7 +551,8 @@ cdef class Som:
     :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
-    :param seed: seed of the map's random generator (initial codebook and order of the training samples),
+    :param seed: seed of the map's random generator (initial codebook, also when sampled by
+        :meth:`init_from_data`, and order of the training samples),
         for reproducible results; `None` (default) draws a fresh seed
     :type seed: int or None
     """
@@ -605,6 +610,9 @@ cdef class Som:
         :type rcool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
         :param acool: alpha cooling strategy (exponential cooling needs ``aN > 0``)
         :type acool: :const:`cooling.LINEAR` or :const:`cooling.EXPONENTIAL`
+        :param init: `None` (default) to train from the current codebook, or
+            ``'sample'`` to first call :meth:`init_from_data` on `data`
+        :type init: str or None
         """
         if r0 is None:
             r0 = min(self.c_som.gety(), self.c_som.getx()) / 2

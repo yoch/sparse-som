@@ -123,6 +123,30 @@ with linear cooling; exponential cooling requires ``r0 > 0`` and ``rN > 0``
 (and ``a0 > 0``, ``aN > 0`` for the online learning rate).
 
 
+.. _initialization:
+
+Initialization and reproducibility
+----------------------------------
+
+By default, a new map draws its prototypes uniformly in ``[0, 1)``. A map
+can instead start from training observations:
+:meth:`~sparse_som.Som.init_from_data` (or ``train(..., init='sample')``,
+or ``-I`` on the command line) copies ``nrows * ncols`` distinct rows of the
+data, drawn uniformly and placed at random on the grid. With fewer rows than
+units, every row is used once and the remaining units get rows drawn with
+replacement. Distinct rows are not necessarily distinct vectors, and
+identical prototypes make the best matching unit search a little slower
+(every sample has tied candidates).
+
+The ``seed`` argument (``-S`` on the command line) seeds the map's random
+generator, which draws the initial codebook, the sampled rows and, for the
+online :class:`~sparse_som.Som`, the order of the training samples. With
+the same seed, data and parameters, a given build gives the same codebook
+whatever the number of OpenMP threads. Builds with different C++ standard
+libraries (e.g. libstdc++, libc++, MSVC) may give different codebooks: their
+random distributions differ.
+
+
 .. _precision:
 
 Numerical precision

@@ -1,3 +1,4 @@
+#include <cerrno>
 #include "../data.h"
 #include "../som.h"
 
@@ -145,8 +146,9 @@ static int run(int argc, char *argv[])
             break;
         case 'S': {
             char* end = nullptr;
+            errno = 0;
             seed = strtoll(optarg, &end, 10);
-            REQUIRE(end != optarg && *end == '\0' && seed >= 0);
+            REQUIRE(end != optarg && *end == '\0' && errno != ERANGE && seed >= 0);
             break;
         }
         case 'v':   // verbose

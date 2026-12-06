@@ -55,6 +55,7 @@ for cli in sparse-som sparse-bsom; do
     cmp -s s1.bin s2.bin \
         || { echo "FAIL: $cli -I -S 42 not reproducible"; fails=$((fails+1)); }
     check expect_error "invalid option -S" "$B/$cli" -i in.txt -y 2 -x 2 -S -1
+    check expect_error "invalid option -S" "$B/$cli" -i in.txt -y 2 -x 2 -S 99999999999999999999
     check expect_error "cannot combine -l and -I" "$B/$cli" -i in.txt -l cb.bin -I
 done
 

@@ -69,6 +69,8 @@ Usage: sparse-som
         [ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)
         [ -h aCool ]     alpha cooling: 0=linear, 1=exponential (default 0)
         [ -s stdCf ]     sigma = radius * stdCf (default 0.3)
+        [ -I ]           initialize codebook by sampling input observations
+        [ -S seed ]      random seed (non-negative integer)
         [ -v ]           increase verbosity level (default 0, max 2)
 ```
 
@@ -92,6 +94,8 @@ Usage: sparse-bsom
         [ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5)
         [ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)
         [ -s stdCf ]     sigma = radius * stdCf (default 0.3)
+        [ -I ]           initialize codebook by sampling input observations
+        [ -S seed ]      random seed (non-negative integer)
         [ -v ]           increase verbosity level (default 0, max 2)
 ```
 
