@@ -436,7 +436,7 @@ cdef class BSom:
         if tg_error:
             seconds = np.empty(m.nrows, dtype=np.uintp)
             sec_ptr = <size_t*> seconds.data
-        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, bool(qt_error))
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, <bint> qt_error)
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -453,7 +453,9 @@ cdef class BSom:
         low-latency single-query and small-batch projection.
 
         Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
-        affect the returned projector.
+        affect the returned projector. The projector holds its own copy of the
+        codebook (about as much memory as the map's codebook, see
+        :ref:`frozen`).
         """
         cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
         proj.c_proj_f = self.c_som.freeze()
@@ -725,7 +727,7 @@ cdef class Som:
         if tg_error:
             seconds = np.empty(m.nrows, dtype=np.uintp)
             sec_ptr = <size_t*> seconds.data
-        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, bool(qt_error))
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, <bint> qt_error)
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -742,7 +744,9 @@ cdef class Som:
         low-latency single-query and small-batch projection.
 
         Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
-        affect the returned projector.
+        affect the returned projector. The projector holds its own copy of the
+        codebook (about as much memory as the map's codebook, see
+        :ref:`frozen`).
         """
         cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
         proj.c_proj_f = NULL
@@ -934,14 +938,14 @@ cdef class FrozenProjector:
             if qt_error:
                 mdst_f = np.empty(m.nrows, dtype=np.single)
                 dsts_f = <float*> mdst_f.data
-            self.c_proj_f.getBmus(m, <size_t*> bmus.data, dsts_f, sec_ptr, bool(qt_error))
+            self.c_proj_f.getBmus(m, <size_t*> bmus.data, dsts_f, sec_ptr, <bint> qt_error)
             self.topographic_error = self.c_proj_f.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
             self.quantization_error = np.sqrt(mdst_f, out=mdst_f).mean() if qt_error else None
         else:
             if qt_error:
                 mdst_d = np.empty(m.nrows, dtype=np.double)
                 dsts_d = <double*> mdst_d.data
-            self.c_proj_d.getBmus(m, <size_t*> bmus.data, dsts_d, sec_ptr, bool(qt_error))
+            self.c_proj_d.getBmus(m, <size_t*> bmus.data, dsts_d, sec_ptr, <bint> qt_error)
             self.topographic_error = self.c_proj_d.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
             self.quantization_error = np.sqrt(mdst_d, out=mdst_d).mean() if qt_error else None
 

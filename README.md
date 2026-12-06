@@ -193,6 +193,10 @@ Each line contains an instance and is ended by a '\n' character. The pair `<inde
 
 Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` uses the fast formula only: with large norms, distances of close units and distances near 0 are approximate. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
 
+#### Frozen projection (Python)
+
+`bmus` recomputes the norms of all the prototypes at each call, so projecting samples one at a time on a large map is slow. `som.freeze()` returns a read-only `FrozenProjector` that caches them with a transposed copy of the codebook: `proj.bmus(x)` gives the same results as `som.bmus(x)`, in microseconds instead of milliseconds for a single sample. The snapshot is not affected by later changes or training of the map, and uses about as much memory as the codebook. See the [frozen projection notes](https://sparse-som.readthedocs.io/en/latest/#frozen).
+
 
 ### Python documentation
 
