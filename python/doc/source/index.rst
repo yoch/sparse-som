@@ -142,8 +142,8 @@ On high-dimensional sparse data, uniform prototypes are all far from the data
 and one unit wins every sample at first. Sampled prototypes avoid that
 collapse: on ``news20.scale`` (5 seeds), a batch map labels held-out
 documents more accurately after the same training (about +7 points with an
-8x8 map, +9 points with 15x20), with a similar topographic error
-(``python/benchmarks/init_comparison.py``). The online map gains less.
+8x8 map, +9 points with 15x20), with a similar topographic error. The online
+map gains less.
 
 The ``seed`` argument (``-S`` on the command line) seeds the map's random
 generator, which draws the initial codebook, the sampled rows and, for the
