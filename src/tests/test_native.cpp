@@ -654,6 +654,68 @@ static void test_offsupport_mass()
     CHECK(offsupport_sqsum(cols, 0, w, 5) == 2e16 + 4. + 9. + 16.);
 }
 
+/////////////////////////////// tiny radius & SIMD determinism ///////////////////////////////
+
+static void test_tiny_final_radius_native()
+{
+    write_file("test_tiny.txt", "a 0:1 1:0\nb 0:0 1:1\n");
+    dataset ds("test_tiny.txt");
+    const double radii[3] = {1e-200, 1e-160, 5e-324};
+    for (int ri = 0; ri < 3; ++ri)
+    {
+        som::Som s(3, 4, 2, som::RECT, 0, 7);
+        s.train(ds, 20, 2.0, 0.5, radii[ri], 1e-3);
+        for (size_t k = 0; k < 24; ++k)
+            CHECK(isfinite(s._codebookptr()[k]));
+
+        som::BSom b(3, 4, 2, som::RECT, 0, 7);
+        b.train(ds, 3, 2.0f, (float)radii[ri]);
+        for (size_t k = 0; k < 24; ++k)
+            CHECK(isfinite(b._codebookptr()[k]));
+    }
+    remove("test_tiny.txt");
+}
+
+// InplaceTranspose: forward is the transpose and backward undoes it, for
+// shapes and budgets giving one or many panels, with or without a last
+// partial panel
+template<class T>
+static void test_inplace_transpose()
+{
+    const size_t shapes[][2] = {{1, 1}, {1, 7}, {7, 1}, {2, 2}, {2, 3}, {3, 2}, {5, 17},
+                                {17, 5}, {25, 1000}, {1000, 25}, {64, 64}, {33, 97}};
+    const size_t budgets[] = {0, 1, 3 * sizeof(T), 40 * sizeof(T), 1000 * sizeof(T), 2u << 20};
+    for (const auto& sh : shapes)
+        for (size_t budget : budgets)
+        {
+            const size_t R = sh[0], C = sh[1];
+            vector<T> a(R * C), ref(R * C);
+            for (size_t i = 0; i < a.size(); ++i)
+                a[i] = (T) i;
+            for (size_t r = 0; r < R; ++r)
+                for (size_t c = 0; c < C; ++c)
+                    ref[c * R + r] = a[r * C + c];
+            const vector<T> orig = a;
+            som_simd::InplaceTranspose<T> tr(R, C, budget);
+            tr.forward(a.data());
+            CHECK(a == ref);
+            tr.backward(a.data());
+            CHECK(a == orig);
+        }
+}
+
+static void test_parser_float_rounding()
+{
+    // Value near float32 midpoint where decimal->double->float double-rounds wrongly
+    write_file("test_round.txt", "a 0:4.20672345161438 +3:1.25\n");
+    dataset ds("test_round.txt");
+    CHECK(ds.nrows == 1 && ds.nnz == 2);
+    CHECK(ds.indices[0] == 0 && ds.indices[1] == 3);
+    CHECK(ds.data[0] == strtof("4.20672345161438", NULL));
+    CHECK(ds.data[1] == 1.25f);
+    remove("test_round.txt");
+}
+
 int main()
 {
     test_codebook_io<som::Som>();
@@ -675,6 +737,10 @@ int main()
     test_toroidal_online_update_wraps();
     test_offsupport_mass<som::Som>();
     test_offsupport_mass<som::BSom>();
+    test_tiny_final_radius_native();
+    test_parser_float_rounding();
+    test_inplace_transpose<float>();
+    test_inplace_transpose<double>();
 
     if (failures)
     {

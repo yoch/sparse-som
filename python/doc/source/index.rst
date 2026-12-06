@@ -187,6 +187,13 @@ whatever the number of OpenMP threads. Builds with different C++ standard
 libraries (e.g. libstdc++, libc++, MSVC) may give different codebooks: their
 random distributions differ.
 
+Nor do the results depend on the vector instructions: the distance and update
+kernels are picked at run time (AVX-512, AVX2 or scalar) and sum in the same
+order on every path, without fused multiply-adds (the package and the
+command-line tools are built with ``-ffp-contract=off``). The environment
+variable ``SPARSE_SOM_SIMD`` (``scalar`` or ``avx2``), read once per process,
+restricts the instruction set, e.g. to check this.
+
 
 .. _precision:
 

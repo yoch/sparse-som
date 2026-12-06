@@ -11,6 +11,7 @@
 #include <iostream>
 #include <sstream>
 #include <cstdint>
+#include <functional>
 
 #if defined(_OPENMP)
     #include <omp.h>
@@ -18,6 +19,192 @@
 
 using namespace std;
 using namespace som;
+
+namespace {
+
+// the rows of `data` by column (feature): rows in increasing order
+struct CSC
+{
+    vector<int> colptr;
+    vector<int> rows;
+    vector<float> vals;
+
+    CSC(const CSR& data, size_t dim) : colptr(dim + 1, 0), rows(data.nnz), vals(data.nnz)
+    {
+        for (int p = 0; p < data.nnz; ++p)
+            ++colptr[data.indices[p] + 1];
+        for (size_t d = 0; d < dim; ++d)
+            colptr[d + 1] += colptr[d];
+        vector<int> next(colptr.begin(), colptr.end() - 1);
+        for (int i = 0; i < data.nrows; ++i)
+            for (int p = data.indptr[i]; p < data.indptr[i + 1]; ++p)
+            {
+                const int q = next[data.indices[p]]++;
+                rows[q] = i;
+                vals[q] = data.data[p];
+            }
+    }
+};
+
+/*
+ * Batch update of the feature-major codebook W_T (dim rows of N units):
+ *
+ *     w_u = sum_n h(bmu_n, u) x_n / sum_n h(bmu_n, u)
+ *
+ * for each unit u whose denominator is not zero (the others keep their
+ * values), with the neighborhood h (in float) of the units within the cutoff
+ * (grid distance <= radius + 1, see for_each_unit_within). Both sums are
+ * taken in float, in row order, as unit by unit over the rows: per feature,
+ * each of the feature's rows adds h x_n to the units around its BMU. The
+ * weights h of the units around each BMU are held as lists when the
+ * neighborhoods are small, else as dense rows of a matrix, by tiles of 256
+ * units (bounded memory), added with som_simd::axpy.
+ *
+ * Features are processed in parallel by blocks of 256, each by one thread:
+ * the result does not depend on the threads. The squared norms of the units
+ * are summed into w2 on the way (per block, then the blocks in order).
+ */
+void update_T(const CSC& csc, const size_t nrows, const size_t height, const size_t width,
+              const size_t dim, const topology topo, const bool toroidal,
+              const float radius, const float stdCoef, const size_t * const bmus,
+              float * const W_T, double * const w2)
+{
+    const size_t N = height * width;
+    // the BMUs ("active" units) and the BMU of each row among them
+    vector<int> act_of(N, -1), row_act(nrows);
+    vector<size_t> act;
+    for (size_t n = 0; n < nrows; ++n)
+    {
+        if (act_of[bmus[n]] < 0)
+            act_of[bmus[n]] = 0;
+    }
+    for (size_t u = 0; u < N; ++u)
+        if (act_of[u] == 0)
+        {
+            act_of[u] = (int) act.size();
+            act.push_back(u);
+        }
+    for (size_t n = 0; n < nrows; ++n)
+        row_act[n] = act_of[bmus[n]];
+    const size_t nact = act.size();
+
+    // the units around a BMU and their neighborhood weights h
+    const double cutoff = radius + 1;
+    auto around = [&](size_t a, const std::function<void(size_t, float)>& f)
+    {
+        const size_t ua = act[a];
+        for_each_unit_within(topo, toroidal, (int) height, (int) width,
+                             (int) (ua / width), (int) (ua % width), cutoff,
+                             [&](int i, int j, double d2)
+        {
+            const float h = neighborhood(d2, radius, stdCoef);
+            if (h != 0.f)
+                f((size_t) i * width + j, h);
+        });
+    };
+    vector<size_t> deg(nact + 1, 0);
+    for (size_t a = 0; a < nact; ++a)
+        around(a, [&](size_t, float) { ++deg[a + 1]; });
+    for (size_t a = 0; a < nact; ++a)
+        deg[a + 1] += deg[a];
+    const size_t npairs = deg[nact];
+
+    vector<float> denom(N, 0.f);
+    const size_t B = 256;
+    const size_t nblocks = (dim + B - 1) / B;
+    vector<double> w2_blocks(nblocks * N, 0.);
+
+    // units [u0, u0 + ucnt) of feature d: the numerators, from the feature's
+    // rows (add(a, x, row) adds h x to the units around BMU a), divided by
+    // the denominators
+    auto update_feature = [&](size_t d, size_t u0, size_t ucnt,
+                              const std::function<void(int, float, float*)>& add)
+    {
+        float * const row = W_T + d * N;
+        for (size_t u = u0; u < u0 + ucnt; ++u)
+            if (denom[u] != 0.f)
+                row[u] = 0.f;
+        for (int p = csc.colptr[d]; p < csc.colptr[d + 1]; ++p)
+            add(row_act[csc.rows[p]], csc.vals[p], row);
+        for (size_t u = u0; u < u0 + ucnt; ++u)
+            if (denom[u] != 0.f)
+                row[u] = row[u] / denom[u];
+    };
+    auto add_w2 = [&](size_t b, size_t u0, size_t ucnt)
+    {
+        double * const dst = w2_blocks.data() + b * N;
+        for (size_t d = b * B; d < min(dim, (b + 1) * B); ++d)
+        {
+            const float * const row = W_T + d * N;
+            for (size_t u = u0; u < u0 + ucnt; ++u)
+                dst[u] += (double) row[u] * row[u];
+        }
+    };
+
+    if (npairs <= nact * N / 4)
+    {
+        // sparse weights: the units around each BMU
+        vector<uint32_t> unit(npairs);
+        vector<float> wgt(npairs);
+        for (size_t a = 0; a < nact; ++a)
+        {
+            size_t q = deg[a];
+            around(a, [&](size_t u, float h) { unit[q] = (uint32_t) u; wgt[q] = h; ++q; });
+        }
+        for (size_t n = 0; n < nrows; ++n)
+            for (size_t q = deg[row_act[n]]; q < deg[row_act[n] + 1]; ++q)
+                denom[unit[q]] += wgt[q];
+        const std::function<void(int, float, float*)> add = [&](int a, float x, float * row)
+        {
+            for (size_t q = deg[a]; q < deg[a + 1]; ++q)
+                row[unit[q]] = row[unit[q]] + wgt[q] * x;
+        };
+#pragma omp parallel for schedule(dynamic, 1)
+        for (ptrdiff_t b = 0; b < (ptrdiff_t) nblocks; ++b)
+        {
+            for (size_t d = b * B; d < min(dim, (b + 1) * B); ++d)
+                update_feature(d, 0, N, add);
+            add_w2(b, 0, N);
+        }
+    }
+    else
+    {
+        // dense weights, by tiles of units: M[a][u - u0] = h(a, u)
+        const size_t U_TILE = 256;
+        vector<float> M(nact * min(U_TILE, N));
+        for (size_t u0 = 0; u0 < N; u0 += U_TILE)
+        {
+            const size_t ucnt = min(U_TILE, N - u0);
+            fill(M.begin(), M.end(), 0.f);
+            for (size_t a = 0; a < nact; ++a)
+                around(a, [&](size_t u, float h)
+                {
+                    if (u >= u0 && u < u0 + ucnt)
+                        M[a * ucnt + (u - u0)] = h;
+                });
+            for (size_t n = 0; n < nrows; ++n)
+                som_simd::axpy(1.f, M.data() + row_act[n] * ucnt, denom.data() + u0, ucnt);
+            const std::function<void(int, float, float*)> add = [&](int a, float x, float * row)
+            {
+                som_simd::axpy(x, M.data() + a * ucnt, row + u0, ucnt);
+            };
+#pragma omp parallel for schedule(dynamic, 1)
+            for (ptrdiff_t b = 0; b < (ptrdiff_t) nblocks; ++b)
+            {
+                for (size_t d = b * B; d < min(dim, (b + 1) * B); ++d)
+                    update_feature(d, u0, ucnt, add);
+                add_w2(b, u0, ucnt);
+            }
+        }
+    }
+
+    fill_n(w2, N, 0.);
+    for (size_t b = 0; b < nblocks; ++b)
+        for (size_t u = 0; u < N; ++u)
+            w2[u] += w2_blocks[b * N + u];
+}
+
+} // anonymous namespace
 
 #if defined(_MSC_VER)
     using idx_t = int;
@@ -113,70 +300,6 @@ void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, siz
     find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
 }
 
-void BSom::update(const CSR& data, const float radius, const float stdCoef, size_t * const bmus)
-{
-//    SKIPPED = 0;
-#pragma omp parallel // shared(data)
- {
-    float * const numerator = new float[m_dim];
-
-#pragma omp for
-
-    for (idx_t xy=0; xy < (idx_t) (m_height * m_width); ++xy)
-    {
-        const int y = xy / m_width,
-                  x = xy % m_width;
-
-        // init numerator and denominator
-        float denominator = 0.f;
-        fill_n(numerator, m_dim, 0.f);
-
-        for (size_t n=0; n < (size_t) data.nrows; ++n)
-        {
-            const int ind = data.indptr[n];
-            const int vsz = data.indptr[n+1] - ind;
-            const float * const vsp = &data.data[ind];
-            const int * const vind = &data.indices[ind];
-
-            const int i = bmus[n] / m_width,
-                      j = bmus[n] % m_width;
-
-            double d2;
-
-            if (gridDist(y, x, i, j, d2) > radius+1)
-                continue;
-
-            const float h = neighborhood(d2, radius, stdCoef);
-            if (h == 0.f)
-                continue;
-
-            denominator += h;
-            for (int it=0; it<vsz; ++it)
-            {
-                numerator[vind[it]] += h * vsp[it];
-            }
-        }
-
-        if (denominator != 0)
-        {
-            float * const w = codebook + xy * m_dim;
-            for (size_t k=0; k < m_dim; ++k)
-            {
-                w[k] = numerator[k] / denominator;
-            }
-        }
-/*
-        else
-        {
-#pragma omp atomic
-            SKIPPED++;
-        }
-*/
-    }
-    delete [] numerator;
- }
-}
-
 double BSom::topographicError(size_t * const bmus, size_t * const second, size_t n) const
 {
     size_t errors = 0;
@@ -197,58 +320,6 @@ double BSom::topographicError(size_t * const bmus, size_t * const second, size_t
     return (double) errors / n;
 }
 
-void BSom::trainOneEpoch(const CSR& data, float radius, float stdCoef,
-                        size_t * const bmus, float * const dsts)
-{
-
-    size_t * second = NULL;
-    bool correct = false;
-
-    if (m_verbose > 1)
-    {
-        second = new size_t[data.nrows];
-        if (data._sqsum)
-            correct = true;
-    }
-
-    ///////////////////////////////////////////
-    ///          Searching BMUs
-    getBmus(data, bmus, dsts, second, correct);
-
-    //////////////////////////////////////////
-    ///            Update phase
-    update(data, radius, stdCoef, bmus);
-
-    if (m_verbose > 1)
-    {
-        if (correct)
-        {
-            double Qe = 0;
-#pragma omp parallel for reduction(+: Qe)
-            for (int i=0; i<data.nrows; ++i)
-            {
-                Qe += sqrt(dsts[i]);
-            }
-            Qe /= data.nrows;
-
-            // Note: in fact, this is the quantization error of the previous step (before the update)
-            cout << " - QE: " << Qe;
-        }
-
-        if (second)
-        {
-            cout << " - TE: " << topographicError(bmus, second, data.nrows);
-        }
-
-        //cout << "  (" << SKIPPED << " units skipped)";
-        // Note: in fact, this is the topographic error of the previous step (before the update)
-        cout << endl;
-    }
-
-    if (second)
-        delete [] second;
-}
-
 void BSom::train(const CSR& data, size_t tmax,
            float radius0, float radiusN, float stdCoef, cooling rcool)
 {
@@ -262,8 +333,29 @@ void BSom::train(const CSR& data, size_t tmax,
         tm = get_wall_time();
     }
 
-    size_t * bmus = new size_t[data.nrows];
-    float * dsts = new float[data.nrows];
+    const size_t nunits = m_height * m_width;
+    const size_t n = data.nrows > 0 ? data.nrows : 0;
+
+    // helpers, allocated before the codebook is transposed in place
+    const CSC csc(data, m_dim);
+    vector<double> w2(nunits);
+    vector<size_t> bmus(n);
+    vector<float> dsts;
+    vector<size_t> second;
+    // the diagnostics (QE needs X^2)
+    const bool correct = m_verbose > 1 && data._sqsum;
+    if (m_verbose > 1)
+    {
+        dsts.resize(n);
+        second.resize(n);
+    }
+
+    // The codebook is used feature-major (W_T, dim rows of nunits values):
+    // the BMU search reads, and the update writes, one feature at a time.
+    // Large codebooks are transposed in place, smaller ones copied.
+    FeatureMajor<float> W_T(codebook, nunits, m_dim);
+    float * const wt = W_T.data();
+    som_simd::col_sqsum(wt, nunits, m_dim, w2.data());
 
     for (size_t t=1; t<=tmax; ++t)
     {
@@ -281,60 +373,44 @@ void BSom::train(const CSR& data, size_t tmax,
             break;
         }
 
-        trainOneEpoch(data, radius, stdCoef, bmus, dsts);
-
         if (m_verbose > 1)
         {
             cout << "  epoch " << t << " / " << tmax;
             cout << ", r = " << radius;
         }
+
+        // Searching BMUs
+        find_bmus_T(data, wt, w2.data(), nunits, m_dim, bmus.data(),
+                    m_verbose > 1 ? dsts.data() : (float*) NULL,
+                    m_verbose > 1 ? second.data() : (size_t*) NULL, correct);
+
+        // Update phase
+        update_T(csc, n, m_height, m_width, m_dim, m_topo, m_toroidal,
+                 radius, stdCoef, bmus.data(), wt, w2.data());
+
+        if (m_verbose > 1)
+        {
+            // Note: in fact, these are the errors of the previous step (before the update)
+            if (correct)
+            {
+                double Qe = 0;
+                for (size_t i=0; i<n; ++i)
+                    Qe += sqrt(dsts[i]);
+                cout << " - QE: " << Qe / n;
+            }
+            cout << " - TE: " << topographicError(bmus.data(), second.data(), n);
+            cout << endl;
+        }
     }
+
+    W_T.restore();
 
     if (m_verbose > 0)
     {
-
-/* DBG
-        if (m_verbose > 1)
-        {
-            size_t * second = new size_t[data.nrows];
-            float * sdsts = new float[data.nrows];
-
-            getBmus(data, bmus, dsts, second, sdsts);
-
-            // unable to compute QE if we don't have X^2
-            if (data._sqsum)
-            {
-                double Qe = 0;
-                for (int i=0; i<data.nrows; ++i)
-                {
-                    Qe += sqrt(max(0.f, (float) (dsts[i] + data._sqsum[i])));
-                }
-                Qe /= data.nrows;
-
-                // Note: in fact, this is the quantization error of the previous step (before the update)
-                cout << " - QE: " << Qe;
-            }
-
-            if (second)
-            {
-                // Note: in fact, this is the topographic error of the previous step (before the update)
-                cout << " - TE: " << topographicError(bmus, second, data.nrows);
-            }
-
-            delete [] second;
-            delete [] sdsts;
-
-            cout << endl;
-        }
-*/
-
         tm = get_wall_time() - tm;
 
         cout << "Finished: elapsed " << tm << "s" << endl;
     }
-
-    delete [] bmus;
-    delete [] dsts;
 }
 
 void BSom::dump(const std::string& filename, bool binary) const

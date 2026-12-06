@@ -437,7 +437,7 @@ cdef extern from "lib/som.h" namespace "som":
     cdef cppclass _BSom "som::BSom":
         _BSom(size_t, size_t, size_t, topology, int, long long, bool) except +
         void initFromData(const CSR&) except +
-        void train(const CSR&, size_t, float, float, float, cooling)
+        void train(const CSR&, size_t, float, float, float, cooling) except +
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
         _ProjectorF* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -453,7 +453,7 @@ cdef extern from "lib/som.h" namespace "som":
     cdef cppclass _Som "som::Som":
         _Som(size_t, size_t, size_t, topology, int, long long, bool) except +
         void initFromData(const CSR&) except +
-        void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
+        void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling) except +
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
         _ProjectorD* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)

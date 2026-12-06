@@ -1,6 +1,6 @@
 TARGET=sparse-som
 CXX=g++
-CXXFLAGS=--std=c++11 -Wall -Wextra
+CXXFLAGS=--std=c++11 -Wall -Wextra -ffp-contract=off
 SRC=../data.cpp ../som.cpp main.cpp
 BUILDDIR=../../build
 DATADIR=../../datasets
