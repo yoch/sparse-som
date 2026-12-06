@@ -123,6 +123,35 @@ with linear cooling; exponential cooling requires ``r0 > 0`` and ``rN > 0``
 (and ``a0 > 0``, ``aN > 0`` for the online learning rate).
 
 
+.. _precision:
+
+Numerical precision
+-------------------
+
+Both engines read the data as float32 (``numpy.single``): other inputs are
+first canonicalized in their own dtype (duplicates summed), then converted.
+Values with more than about 7 significant digits are rounded, e.g. integers
+above ``2**24``. The online :class:`~sparse_som.Som` stores its codebook in
+float64, the batch :class:`~sparse_som.BSom` in float32.
+
+Distances use the identity ``|x - w|^2 = |w|^2 - 2 x.w + |x|^2``, which only
+needs the nonzero values of a sample. Its rounding error grows with the
+squared norms, not with the distance: for norms around ``1e8`` in float64, a
+distance of 1 cannot be told from 0.
+
+* :meth:`~sparse_som.Som.bmus` ranks the units with that identity in float64,
+  then ranks again, with a direct distance, the units closer than its error
+  bound. The quantization error is that direct distance (an exact match
+  gives 0).
+* :meth:`~sparse_som.Som.activation_map` computes the identity in the common
+  precision of the codebook and the data (float32 for a
+  :class:`~sparse_som.BSom` with float32 data, without scikit-learn), with no
+  second ranking: the distances of close units, and distances near 0, are
+  approximate. :meth:`~sparse_som.Som.bmus` is the reference for the winning
+  units.
+* The online training ranks the units with the identity only.
+
+
 Submodules
 ==========
 

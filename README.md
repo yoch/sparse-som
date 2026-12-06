@@ -185,6 +185,11 @@ Input files must be at LIBSVM format.
 Each line contains an instance and is ended by a '\n' character. The pair `<index>:<value>` gives a feature (attribute) value: `<index>` is an integer starting from 0 and `<value>` is a real number. Indices must be in ASCENDING order. Labels in the file are only used for network calibration. If they are unknown, just fill the first column with any numbers.
 
 
+#### Numerical precision
+
+Data are read as float32 (about 7 significant digits). Best matching units are found with the fast formula `|w|^2 - 2 x.w + |x|^2`, then units too close to tell apart with it are compared again with a direct distance, so an exact match gives a zero quantization error. The Python `activation_map` uses the fast formula only: with large norms, distances of close units and distances near 0 are approximate. See the [precision notes](https://sparse-som.readthedocs.io/en/latest/#precision).
+
+
 ### Python documentation
 
 The python documentation can be found at: https://sparse-som.readthedocs.io/en/latest/

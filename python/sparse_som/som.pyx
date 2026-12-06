@@ -366,6 +366,11 @@ cdef class BSom:
         :type qt_error: bool
         :returns: an array of the bmus coordinates (y,x)
         :rtype: 2D :class:`numpy.ndarray`
+
+        Units too close to tell apart with the fast distance formula are
+        ranked again with a direct distance, and the quantization error is
+        that direct distance (see :ref:`precision`). The data are used as
+        float32.
         """
         bmus, seconds, mdst = self._bmus_and_seconds(data)
         if tg_error:
@@ -409,6 +414,11 @@ cdef class BSom:
         (``nunits * nsamples`` values, e.g. 8 bytes each for the online
         :class:`Som`): for large inputs, process the samples in chunks, or use
         :meth:`bmus` which only keeps the best units.
+
+        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
+        precision of the codebook and the data: those of close units, and
+        those near 0, are approximate when the norms are large (see
+        :ref:`precision`). :meth:`bmus` is the reference for the winners.
 
         :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
@@ -592,6 +602,11 @@ cdef class Som:
         :type qt_error: bool
         :returns: an array of the bmus coordinates (y,x)
         :rtype: 2D :class:`numpy.ndarray`
+
+        Units too close to tell apart with the fast distance formula are
+        ranked again with a direct distance, and the quantization error is
+        that direct distance (see :ref:`precision`). The data are used as
+        float32.
         """
         bmus, seconds, mdst = self._bmus_and_seconds(data)
         if tg_error:
@@ -635,6 +650,11 @@ cdef class Som:
         (``nunits * nsamples`` values, e.g. 8 bytes each for the online
         :class:`Som`): for large inputs, process the samples in chunks, or use
         :meth:`bmus` which only keeps the best units.
+
+        The distances come from ``|w|^2 - 2 x.w + |x|^2``, in the common
+        precision of the codebook and the data: those of close units, and
+        those near 0, are approximate when the norms are large (see
+        :ref:`precision`). :meth:`bmus` is the reference for the winners.
 
         :param data: sparse input matrix with :attr:`dim` columns
         :type data: :class:`scipy.sparse.spmatrix`
