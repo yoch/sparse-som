@@ -5,7 +5,9 @@ cimport cython
 cimport numpy as np
 from cython cimport view
 from libcpp cimport bool
+from libcpp.string cimport string
 import math
+import os
 import numpy as np
 import scipy.sparse
 
@@ -393,8 +395,9 @@ cdef extern from "lib/som.h" namespace "som":
         CIRC = 4
 
     cdef cppclass _ProjectorF "som::Projector<float>":
+        _ProjectorF(const float *, size_t, size_t, size_t, topology, bool) except +
+        _ProjectorF(const string&, topology, bool) except +
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
-        _ProjectorF* freeze()
         double topographicError(const size_t *, const size_t *, size_t)
         size_t getx()
         size_t gety()
@@ -404,8 +407,9 @@ cdef extern from "lib/som.h" namespace "som":
         size_t memoryBytes()
 
     cdef cppclass _ProjectorD "som::Projector<double>":
+        _ProjectorD(const double *, size_t, size_t, size_t, topology, bool) except +
+        _ProjectorD(const string&, topology, bool) except +
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
-        _ProjectorD* freeze()
         double topographicError(const size_t *, const size_t *, size_t)
         size_t getx()
         size_t gety()
@@ -597,8 +601,7 @@ cdef class BSom:
 
         Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
         affect the returned projector. The projector holds its own copy of the
-        codebook (about as much memory as the map's codebook, see
-        :ref:`frozen`).
+        codebook (as much memory as the map's codebook, see :ref:`frozen`).
         """
         cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
         proj.c_proj_f = self.c_som.freeze()
@@ -898,8 +901,7 @@ cdef class Som:
 
         Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
         affect the returned projector. The projector holds its own copy of the
-        codebook (about as much memory as the map's codebook, see
-        :ref:`frozen`).
+        codebook (as much memory as the map's codebook, see :ref:`frozen`).
         """
         cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
         proj.c_proj_f = NULL
@@ -1040,13 +1042,27 @@ cdef class Som:
 
 cdef class FrozenProjector:
     """\
-    Read-only snapshot of a fitted :class:`Som` or :class:`BSom` for fast
-    single-query and small-batch BMU projection.
+    FrozenProjector(codebook, topol=topology.RECT, toroidal=False)
 
-    Created via :meth:`Som.freeze` or :meth:`BSom.freeze`. Caches the
-    transposed codebook and precomputed prototype norms in an immutable
-    private buffer so mutations to the source map's codebook or retraining
-    cannot silently stale the cache.
+    Read-only projector of samples onto a fixed codebook, for fast
+    single-query and small-batch BMU projection (see :ref:`frozen`).
+
+    It holds its own transposed copy of the codebook and the prototype norms,
+    in an immutable private buffer: later changes to the source cannot make
+    it stale. It is built:
+
+    - from a map, with :meth:`Som.freeze` or :meth:`BSom.freeze`;
+    - from a codebook array, with this constructor;
+    - from a codebook file, with :meth:`from_file`, without loading the
+      codebook first.
+
+    :param codebook: the prototypes, an array of shape (nrows, ncols, dim);
+        float32 values are kept in float32 (as :class:`BSom`), any other real
+        type is converted to float64 (as :class:`Som`)
+    :param topol: the topology of the map's grid
+    :type topol: topology
+    :param toroidal: whether the grid wraps around its edges (see
+        :ref:`toroidal`)
     """
 
     cdef _ProjectorF* c_proj_f
@@ -1059,6 +1075,9 @@ cdef class FrozenProjector:
         self.c_proj_d = NULL
 
     def __dealloc__(self):
+        self._release()
+
+    cdef _release(self):
         if self.c_proj_f != NULL:
             del self.c_proj_f
             self.c_proj_f = NULL
@@ -1066,8 +1085,59 @@ cdef class FrozenProjector:
             del self.c_proj_d
             self.c_proj_d = NULL
 
-    def __init__(self):
-        raise TypeError("FrozenProjector cannot be instantiated directly; use som.freeze()")
+    def __init__(self, codebook, topol=topology.RECT, toroidal=False):
+        cb = np.asarray(codebook)
+        if cb.dtype.kind not in 'biuf':
+            raise TypeError('codebook must hold real numbers, got dtype %s' % cb.dtype)
+        if cb.ndim != 3 or 0 in cb.shape:
+            raise ValueError('codebook must be a non-empty (nrows, ncols, dim) array, got shape %s'
+                             % (cb.shape,))
+        topol = topology(topol)
+        cdef np.ndarray[float, ndim=3, mode='c'] cf
+        cdef np.ndarray[double, ndim=3, mode='c'] cd
+        self._release()
+        if cb.dtype == np.float32:
+            cf = np.ascontiguousarray(cb)
+            self.c_proj_f = new _ProjectorF(&cf[0, 0, 0], cb.shape[0], cb.shape[1], cb.shape[2],
+                                            topol, <bint> toroidal)
+        else:
+            cd = np.ascontiguousarray(cb, dtype=np.float64)
+            self.c_proj_d = new _ProjectorD(&cd[0, 0, 0], cb.shape[0], cb.shape[1], cb.shape[2],
+                                            topol, <bint> toroidal)
+
+    @classmethod
+    def from_file(cls, filename, topol=topology.RECT, toroidal=False, dtype=np.float32):
+        """\
+        Build a projector from a codebook file, as written by the CLI tools
+        (``-o``) or ``dump`` in C++, reading it by chunks straight into the
+        projector: the codebook is never held twice in memory.
+
+        The file stores float32 values; with ``dtype=np.float64`` they are
+        stored as float64, as :class:`Som` would load them.
+
+        :param filename: path of the codebook file
+        :param topol: the topology of the map's grid (not stored in the file)
+        :type topol: topology
+        :param toroidal: whether the grid wraps around its edges (not stored
+            in the file either)
+        :param dtype: ``np.float32`` (default) or ``np.float64``
+        :raises OSError: if the file cannot be opened, or has a bad header or
+            fewer values than its header announces
+        """
+        dtype = np.dtype(dtype)
+        if dtype not in (np.float32, np.float64):
+            raise ValueError('dtype must be float32 or float64, got %s' % dtype)
+        topol = topology(topol)
+        cdef string path = os.fsencode(filename)
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        try:
+            if dtype == np.float32:
+                proj.c_proj_f = new _ProjectorF(path, topol, <bint> toroidal)
+            else:
+                proj.c_proj_d = new _ProjectorD(path, topol, <bint> toroidal)
+        except RuntimeError as e:
+            raise OSError(str(e)) from None
+        return proj
 
     def _to_bmus(self, bmus):
         YX = np.unravel_index(bmus, (self.nrows, self.ncols))

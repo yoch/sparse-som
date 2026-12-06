@@ -1150,9 +1150,85 @@ def test_frozen_projector_equivalence_and_isolation(cls, topol):
         som.train(X, epochs=2)
     np.testing.assert_array_equal(proj.bmus(X), ref_bmus)
 
-    # Direct instantiation is disallowed
+    # A codebook is required
     with pytest.raises(TypeError):
         FrozenProjector()
+
+
+def _write_codebook(path, cb):
+    # the binary codebook format of the CLI tools: a text header, then float32 values
+    with open(path, 'wb') as f:
+        f.write(('%d %d %d\n' % cb.shape).encode())
+        f.write(np.ascontiguousarray(cb, dtype=np.float32).tobytes())
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('toroidal', [False, True])
+def test_frozen_projector_from_codebook_and_file(cls, topol, toroidal, tmp_path):
+    # 81 units (SIMD blocks and a scalar tail), codebook values exact in float32
+    X = sp.random(200, 30, density=0.3, format='csr', dtype='f', random_state=4)
+    rows = 10 if topol == topology.HEXA and toroidal else 9
+    som = cls(rows, 9, 30, topol=topol, toroidal=toroidal, seed=5)
+    som.codebook = som.codebook.astype(np.float32)
+    ref = som.freeze()
+    ref_bmus = ref.bmus(X, tg_error=True, qt_error=True)
+    path = tmp_path / 'cb.bin'
+    _write_codebook(path, som.codebook)
+    dtype = _dtype(cls)
+    projs = [FrozenProjector(som.codebook, topol, toroidal),
+             FrozenProjector.from_file(path, topol, toroidal, dtype=dtype),
+             FrozenProjector.from_file(str(path), topol=topol, toroidal=toroidal, dtype=dtype)]
+    nunits = rows * 9
+    for proj in projs:
+        assert (proj.nrows, proj.ncols, proj.dim) == (rows, 9, 30)
+        assert proj.topol == topol and proj.toroidal == toroidal
+        # no padding: the transposed codebook and one float64 norm per unit
+        assert proj.memory_bytes == nunits * 30 * np.dtype(dtype).itemsize + nunits * 8
+        np.testing.assert_array_equal(proj.bmus(X, tg_error=True, qt_error=True), ref_bmus)
+        assert proj.topographic_error == ref.topographic_error
+        assert proj.quantization_error == ref.quantization_error
+    # float32 from the file by default, whatever the engine
+    f32 = FrozenProjector.from_file(path, topol, toroidal)
+    assert f32.memory_bytes == nunits * 30 * 4 + nunits * 8
+    np.testing.assert_array_equal(f32.bmus(X), ref_bmus)
+
+
+def test_frozen_projector_codebook_types():
+    cb = np.arange(24).reshape(2, 3, 4)
+    proj = FrozenProjector(cb)                   # integers: float64
+    assert proj.memory_bytes == 6 * 4 * 8 + 6 * 8 and proj.topol == topology.RECT
+    assert not proj.toroidal
+    assert FrozenProjector(cb.astype(np.float32)).memory_bytes == 6 * 4 * 4 + 6 * 8
+    # non-contiguous input is copied
+    t = np.asfortranarray(cb.astype(np.float64))
+    X = sp.csr_matrix(np.array([[0, 0, 0, 0], [12, 13, 14, 15]], dtype=np.float32))
+    np.testing.assert_array_equal(FrozenProjector(t).bmus(X), [[0, 0], [1, 0]])
+    with pytest.raises(ValueError, match='shape'):
+        FrozenProjector(cb.reshape(6, 4))
+    with pytest.raises(ValueError, match='shape'):
+        FrozenProjector(np.zeros((2, 0, 3)))
+    with pytest.raises(TypeError, match='real numbers'):
+        FrozenProjector(cb.astype(complex))
+    with pytest.raises(ValueError, match='even number of rows'):
+        FrozenProjector(np.zeros((3, 2, 1)), topology.HEXA, toroidal=True)
+
+
+def test_frozen_projector_file_errors(tmp_path):
+    with pytest.raises(OSError, match='unable to open'):
+        FrozenProjector.from_file(tmp_path / 'missing.bin')
+    bad = tmp_path / 'bad.bin'
+    bad.write_bytes(b'2 x 3\n')
+    with pytest.raises(OSError, match='bad header'):
+        FrozenProjector.from_file(bad)
+    bad.write_bytes(b'2 2 3\n' + bytes(11 * 4))
+    with pytest.raises(OSError, match='incomplete codebook'):
+        FrozenProjector.from_file(bad)
+    bad.write_bytes(b'3 2 1\n' + bytes(6 * 4))
+    with pytest.raises(ValueError, match='even number of rows'):
+        FrozenProjector.from_file(bad, topology.HEXA, toroidal=True)
+    with pytest.raises(ValueError, match='dtype'):
+        FrozenProjector.from_file(bad, dtype=np.int32)
 
 
 @pytest.mark.parametrize('cls', ENGINES)

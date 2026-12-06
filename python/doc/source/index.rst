@@ -74,6 +74,7 @@ classes
     :members: nrows, ncols, dim, topol, toroidal, memory_bytes
 
     .. automethod:: bmus(data, tg_error=False, qt_error=False)
+    .. automethod:: from_file(filename, topol=topology.RECT, toroidal=False, dtype=np.float32)
 
 
 Conventions
@@ -247,11 +248,23 @@ milliseconds on an 8x8 map, and about 35 microseconds instead of 0.2 s on a
 The snapshot is independent of the map: later writes to
 :attr:`~sparse_som.Som.codebook` or training do not change it, and it stays
 valid after the map is deleted. Freeze the map again to project with the
-new codebook. It uses about as much memory as the codebook itself (float64
-for :class:`~sparse_som.Som`, float32 for :class:`~sparse_som.BSom`, units
-padded to a multiple of 8 or 16; see
+new codebook. It uses as much memory as the codebook itself (float64 for
+:class:`~sparse_som.Som`, float32 for :class:`~sparse_som.BSom`) plus one
+float64 norm per unit (see
 :attr:`~sparse_som.FrozenProjector.memory_bytes`), on top of the map's own
 codebook while both exist.
+
+A projector does not need a map. It can be built from a codebook array of
+shape ``(nrows, ncols, dim)``, kept in float32 if it is float32 and
+converted to float64 otherwise, or from a codebook file written by the
+command-line tools, read by chunks straight into the projector, so that the
+codebook is never held twice in memory::
+
+    proj = FrozenProjector(codebook, topology.HEXA)
+    proj = FrozenProjector.from_file('codebook.bin', topology.HEXA)
+
+The file does not store the topology nor whether the map is toroidal: give
+them as for the map, as they are used by the topographic error.
 
 
 Submodules

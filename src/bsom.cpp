@@ -40,11 +40,7 @@ BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long s
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
-    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
-        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
-                               + to_string(m_height));
-    setTopology(topo);
-
+    check_toroidal_grid(m_topo, m_toroidal, m_height);
     codebook = new float[h*w*d];
 
     init();
@@ -56,8 +52,6 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
-    setTopology(topo);
-
     ifstream myfile;
     myfile.open(filename, ios::binary);
 
@@ -70,25 +64,8 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
         cout.flush();
     }
 
-    string header;
-    getline(myfile, header);
-
-    istringstream iss(header);
-    long long h = 0, w = 0, d = 0;
-    iss >> h >> w >> d;
-
-    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
-        throw "bad header in " + filename;
-
-    m_height = h;
-    m_width = w;
-    m_dim = d;
-    if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
-        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
-                               + to_string(m_height));
-
-    if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(float) / (m_height * m_width))
-        throw "codebook too large in " + filename;
+    read_codebook_header(myfile, filename, sizeof(float), m_height, m_width, m_dim);
+    check_toroidal_grid(m_topo, m_toroidal, m_height);
 
     const size_t sz = m_height * m_width * m_dim;
 
@@ -110,25 +87,6 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
 BSom::~BSom()
 {
     delete [] codebook;
-}
-
-void BSom::setTopology(topology topo)
-{
-    m_topo = topo;
-
-    switch (m_topo)
-    {
-    case CIRC:
-        fdist = eucdist;
-        break;
-    case HEXA:
-        fdist = eucdist_hexa;
-        break;
-    case RECT:
-    default:
-        fdist = rectdist;
-        break;
-    }
 }
 
 /// init codebook at random

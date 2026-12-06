@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <string>
 #include <cfloat>
+#include <cstdint>
 #include <cmath>
 #include <cstdlib>
 #include <algorithm>
@@ -15,6 +16,8 @@
 #include <random>
 #include <atomic>
 #include <istream>
+#include <sstream>
+#include <stdexcept>
 #include <type_traits>
 
 // helper
@@ -103,23 +106,43 @@ inline double rectdist_toroidal(int y, int x, int i, int j, int h, int w, double
     return std::max(dy, dx);
 }
 
-// after the grid distances, which the frozen projector uses
-#include "projector.h"
+namespace som {
 
+enum topology
+{
+    RECT=8, HEXA=6, CIRC=4
+};
+
+enum cooling
+{
+    LINEAR=0, EXPONENTIAL=1
+};
 
 /*
- * Gaussian neighborhood weight h = exp(-d2 / (2 sigma^2)), with
- * sigma = radius * stdCoeff.
- * When sigma is zero (radius 0 or stdCoeff 0), the limit is used: the winner
- * (d2 == 0) has weight 1 and every other unit has weight 0.
+ * Grid distance between units (y, x) and (i, j) of a height x width map of
+ * topology `topo`, wrapping around the edges when `toroidal` (see above).
+ * The one implementation used by both engines and the frozen projector.
  */
-inline double neighborhood(double d2, double radius, double stdCoeff)
+inline double grid_distance(topology topo, bool toroidal, int height, int width,
+                            int y, int x, int i, int j, double& d2)
 {
-    const double sigma = radius * stdCoeff;
-    const double twoSigma2 = 2. * sigma * sigma;  // may underflow to 0 for a tiny sigma
-    if (!(twoSigma2 > 0.))
-        return d2 == 0. ? 1. : 0.;
-    return std::exp(-d2 / twoSigma2);
+    switch (topo) {
+    case CIRC: return toroidal ? eucdist_toroidal(y, x, i, j, height, width, d2) : eucdist(y, x, i, j, d2);
+    case HEXA: return toroidal ? eucdist_hexa_toroidal(y, x, i, j, height, width, d2) : eucdist_hexa(y, x, i, j, d2);
+    case RECT:
+    default:   return toroidal ? rectdist_toroidal(y, x, i, j, height, width, d2) : rectdist(y, x, i, j, d2);
+    }
+}
+
+// a toroidal hexagonal grid needs an even number of rows (or 1): the row
+// shift must alternate across the wrap-around
+inline void check_toroidal_grid(topology topo, bool toroidal, size_t height)
+{
+    if (toroidal && topo == HEXA && height > 1 && (height & 1))
+        throw std::invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                                    + std::to_string(height));
+}
+
 }
 
 
@@ -127,6 +150,54 @@ inline double neighborhood(double d2, double radius, double stdCoeff)
 #ifndef SOM_IO_BUFSIZE
 #define SOM_IO_BUFSIZE 16777216
 #endif
+
+/*
+ * Read the text header "height width dim" of a codebook file. Throws
+ * "bad header in <filename>" unless all three are positive, and
+ * "codebook too large in <filename>" if height x width x dim values of
+ * `elem` bytes do not fit in memory addresses.
+ */
+inline void read_codebook_header(std::istream& in, const std::string& filename, size_t elem,
+                                 size_t& height, size_t& width, size_t& dim)
+{
+    std::string header;
+    std::getline(in, header);
+    std::istringstream iss(header);
+    long long h = 0, w = 0, d = 0;
+    iss >> h >> w >> d;
+    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
+        throw "bad header in " + filename;
+    height = h;
+    width = w;
+    dim = d;
+    if (width > SIZE_MAX / height || dim > SIZE_MAX / elem / (height * width))
+        throw "codebook too large in " + filename;
+}
+
+/*
+ * Whether the size of what remains of `in` is known (a regular file); if so,
+ * throws "incomplete codebook in <filename>" when it holds fewer than sz
+ * float32 values. The read position is left unchanged.
+ */
+inline bool codebook_stream_sized(std::istream& in, size_t sz, const std::string& filename)
+{
+    const std::streampos start = in.tellg();
+    bool sized = false;
+    if (start != std::streampos(-1))
+    {
+        in.seekg(0, std::ios::end);
+        const std::streampos stop = in.tellg();
+        if (in && stop != std::streampos(-1))
+        {
+            sized = true;
+            if (stop < start || (unsigned long long) (stop - start) < sz * sizeof(float))
+                throw "incomplete codebook in " + filename;
+        }
+        in.clear();
+        in.seekg(start);
+    }
+    return sized;
+}
 
 /*
  * Read the sz float32 values of a binary codebook from `in` into a new T[sz].
@@ -138,21 +209,7 @@ template<class T>
 T * read_codebook_values(std::istream& in, size_t sz, const std::string& filename)
 {
     const std::string incomplete = "incomplete codebook in " + filename;
-    const std::streampos start = in.tellg();
-    bool sized = false;
-    if (start != std::streampos(-1))
-    {
-        in.seekg(0, std::ios::end);
-        const std::streampos stop = in.tellg();
-        if (in && stop != std::streampos(-1))
-        {
-            sized = true;
-            if (stop < start || (unsigned long long) (stop - start) < sz * sizeof(float))
-                throw incomplete;
-        }
-        in.clear();
-        in.seekg(start);
-    }
+    const bool sized = codebook_stream_sized(in, sz, filename);
 
     // a file of known size is read straight into the result; a stream of
     // unknown size into a result that grows (by half) with what is read, so
@@ -187,6 +244,27 @@ T * read_codebook_values(std::istream& in, size_t sz, const std::string& filenam
         k += toread;
     }
     return out;
+}
+
+
+
+// after the grid distances and the codebook IO, which the frozen projector uses
+#include "projector.h"
+
+
+/*
+ * Gaussian neighborhood weight h = exp(-d2 / (2 sigma^2)), with
+ * sigma = radius * stdCoeff.
+ * When sigma is zero (radius 0 or stdCoeff 0), the limit is used: the winner
+ * (d2 == 0) has weight 1 and every other unit has weight 0.
+ */
+inline double neighborhood(double d2, double radius, double stdCoeff)
+{
+    const double sigma = radius * stdCoeff;
+    const double twoSigma2 = 2. * sigma * sigma;  // may underflow to 0 for a tiny sigma
+    if (!(twoSigma2 > 0.))
+        return d2 == 0. ? 1. : 0.;
+    return std::exp(-d2 / twoSigma2);
 }
 
 
@@ -462,16 +540,6 @@ void init_codebook_from_data(const CSR& data, T * const codebook,
 
 namespace som {
 
-enum topology
-{
-    RECT=8, HEXA=6, CIRC=4
-};
-
-enum cooling
-{
-    LINEAR=0, EXPONENTIAL=1
-};
-
 
 using label_counter = std::unordered_map<std::string, size_t>;
 
@@ -492,7 +560,7 @@ public:
                double stdCoeff=0.3, cooling rc=LINEAR, cooling ac=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, double * const dsts, size_t * const second=NULL, bool correct=false) const;
-    Projector<double>* freeze() const { return new Projector<double>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist, m_toroidal); }
+    Projector<double>* freeze() const { return new Projector<double>(codebook, m_height, m_width, m_dim, m_topo, m_toroidal); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 
@@ -514,7 +582,6 @@ public:
 private:
 
     void init();
-    void setTopology(topology);
     inline double gridDist(int y, int x, int i, int j, double& d2) const;
     void update(const CSR& data, size_t n, size_t k, double r, double a, double s);
     size_t getBmu(const CSR& data, const size_t n, double& d) const;
@@ -529,7 +596,6 @@ private:
     topology m_topo;
     bool m_toroidal;
 	int m_verbose;
-    double (*fdist) (int, int, int, int, double&);
 
     std::mt19937_64 m_rng;  // codebook init and online sample selection
 
@@ -556,7 +622,7 @@ public:
                float r0, float rN=0.f, float stdCoef=0.3, cooling rc=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, float * const dsts, size_t * const second=NULL, bool correct=false) const;
-    Projector<float>* freeze() const { return new Projector<float>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist, m_toroidal); }
+    Projector<float>* freeze() const { return new Projector<float>(codebook, m_height, m_width, m_dim, m_topo, m_toroidal); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 
@@ -578,7 +644,6 @@ public:
 private:
 
     void init();
-    void setTopology(topology);
     inline double gridDist(int y, int x, int i, int j, double& d2) const;
     void update(const CSR& data, const float r, const float s, size_t * const bmus);
     //size_t getBmu(const sparse_vec& v, float& d) const;
@@ -594,7 +659,6 @@ private:
     topology m_topo;
     bool m_toroidal;
     int m_verbose;
-    double (*fdist) (int, int, int, int, double&);
 
     std::mt19937_64 m_rng;  // codebook init
 
@@ -604,26 +668,12 @@ private:
 
 inline double Som::gridDist(int y, int x, int i, int j, double& d2) const
 {
-    if (!m_toroidal)
-        return fdist(y, x, i, j, d2);
-    switch (m_topo) {
-    case CIRC: return eucdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    case HEXA: return eucdist_hexa_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    case RECT:
-    default:   return rectdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    }
+    return grid_distance(m_topo, m_toroidal, (int)m_height, (int)m_width, y, x, i, j, d2);
 }
 
 inline double BSom::gridDist(int y, int x, int i, int j, double& d2) const
 {
-    if (!m_toroidal)
-        return fdist(y, x, i, j, d2);
-    switch (m_topo) {
-    case CIRC: return eucdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    case HEXA: return eucdist_hexa_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    case RECT:
-    default:   return rectdist_toroidal(y, x, i, j, (int)m_height, (int)m_width, d2);
-    }
+    return grid_distance(m_topo, m_toroidal, (int)m_height, (int)m_width, y, x, i, j, d2);
 }
 
 }
