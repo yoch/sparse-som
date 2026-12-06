@@ -5,6 +5,7 @@
 #include "data.h"
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <cfloat>
 #include <cmath>
@@ -320,6 +321,69 @@ void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, c
     }
 }
 
+/*
+ * Initialize a codebook of `nunits` prototypes of dimension `dim` by sampling
+ * observations from `data` using `rng`.
+ * When `nunits <= data.nrows`, `nunits` distinct rows are chosen uniformly
+ * without replacement (Floyd's algorithm) and randomly placed on the grid.
+ * When `nunits > data.nrows`, all rows are used once and remaining units are
+ * sampled uniformly with replacement.
+ */
+template<class T>
+void init_codebook_from_data(const CSR& data, T * const codebook,
+                             const size_t nunits, const size_t dim,
+                             std::mt19937_64& rng)
+{
+    if (data.nrows <= 0)
+        throw std::string("cannot initialize codebook from an empty dataset");
+
+    std::vector<int> chosen;
+    chosen.reserve(nunits);
+
+    if (nunits <= (size_t)data.nrows)
+    {
+        std::unordered_set<int> seen;
+        seen.reserve(nunits * 2 + 1);
+        for (int i = data.nrows - (int)nunits; i < data.nrows; ++i)
+        {
+            std::uniform_int_distribution<int> dist(0, i);
+            int t = dist(rng);
+            if (!seen.insert(t).second)
+            {
+                seen.insert(i);
+                chosen.push_back(i);
+            }
+            else
+            {
+                chosen.push_back(t);
+            }
+        }
+    }
+    else
+    {
+        for (int i = 0; i < data.nrows; ++i)
+            chosen.push_back(i);
+        std::uniform_int_distribution<int> dist(0, data.nrows - 1);
+        for (size_t k = (size_t)data.nrows; k < nunits; ++k)
+            chosen.push_back(dist(rng));
+    }
+
+    // Uniformly permute placement on the 2D grid (portable Fisher-Yates)
+    for (size_t i = nunits; i > 1; --i)
+    {
+        std::uniform_int_distribution<size_t> dist(0, i - 1);
+        std::swap(chosen[i - 1], chosen[dist(rng)]);
+    }
+
+    std::fill_n(codebook, nunits * dim, T(0));
+    for (size_t k = 0; k < nunits; ++k)
+    {
+        const int r = chosen[k];
+        T * const w = codebook + k * dim;
+        for (int p = data.indptr[r]; p < data.indptr[r + 1]; ++p)
+            w[data.indices[p]] = (T)data.data[p];
+    }
+}
 
 namespace som {
 
@@ -345,6 +409,8 @@ public:
     Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
     Som(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~Som();
+
+    void initFromData(const CSR& data);
 
     void train(const CSR&, size_t tmax,
                double r0, double a0, double rN=FLT_MIN, double aN=FLT_MIN,
@@ -404,6 +470,8 @@ public:
     BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
     BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~BSom();
+
+    void initFromData(const CSR& data);
 
     void train(const CSR&, size_t tcoef,
                float r0, float rN=0.f, float stdCoef=0.3, cooling rc=LINEAR);

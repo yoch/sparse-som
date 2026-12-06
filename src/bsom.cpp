@@ -134,6 +134,12 @@ void BSom::init()
     }
 }
 
+
+void BSom::initFromData(const CSR& data)
+{
+    init_codebook_from_data(data, codebook, m_height * m_width, m_dim, m_rng);
+}
+
 void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, size_t * const second, bool correct) const
 {
     find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
