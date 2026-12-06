@@ -179,6 +179,15 @@ print(classification_report(y_test, y_pred, zero_division=0))
 Other examples are available in the `python/examples` directory.
 
 
+
+### Interactive Demo: Molecular Fingerprint Atlas
+
+Explore a static, CPU-trained `12×15` toroidal `BSom` atlas of 3,073 standardized **ChEMBL_37** clinical small molecules (2048-bit Morgan fingerprints) in [`demo/molecular-atlas/index.html`](demo/molecular-atlas/index.html) (no local compilation required). See [`demo/molecular-atlas/README.md`](demo/molecular-atlas/README.md) for dataset provenance, held-out exact binary Tanimoto recall@k benchmarks, and one-command regeneration:
+
+```bash
+python3 demo/molecular-atlas/build_atlas.py
+```
+
 ## Documentation
 
 ### CLI

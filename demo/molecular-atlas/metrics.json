@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "chembl_db_version": "ChEMBL_37",
+    "chembl_release_date": "2026-05-01",
+    "attribution": "ChEMBL (EMBL-EBI), licensed under CC BY-SA 3.0",
+    "selection_rule": "molecule_type='Small molecule', max_phase >= 3, non-null canonical_smiles, ordered by molecule_chembl_id",
+    "tsv_file": "chembl37_phase3_small_molecules.tsv",
+    "tsv_sha256": "ef87f6032539e168a315d69cb8f517c8b7b3aa197dc1de144ff0a62e8afc9e35",
+    "rdkit_version": "2026.09.3",
+    "standardization": "LargestFragmentChooser -> Uncharger -> SanitizeMol -> canonical isomeric SMILES; filter 6<=heavy<=80, MW<=1000; deduplicate keeping lowest ChEMBL ID",
+    "standardization_stats": {
+      "raw_count": 4424,
+      "parse_fail": 0,
+      "size_filtered": 195,
+      "duplicates_removed": 1156,
+      "kept_unique": 3073
+    },
+    "fingerprint": "Morgan bit fingerprint, radius=2, fpSize=2048, CSR",
+    "split": "80/20 deterministic after deduplication (seed=42)",
+    "n_reference": 2458,
+    "n_queries": 615,
+    "grid": "12x15 toroidal RECT (180 units)",
+    "toroidal": true,
+    "init_method": "native sparse-bsom -I -S (distinct training observations sampled without replacement)",
+    "seed": 42,
+    "epochs": 40,
+    "r0": 6.0,
+    "rN": 0.5,
+    "std": 0.3,
+    "threads": 2,
+    "train_time_s": 0.275,
+    "wall_time_s": 0.288,
+    "peak_rss_mb": 112.0,
+    "occupied_cells": 176,
+    "ref_qe": 4.9486,
+    "ref_te": 0.3702,
+    "heldout_qe": 5.268,
+    "heldout_te": 0.4114,
+    "diagnostics": {
+      "border_mean_occupancy": 12.98,
+      "interior_mean_occupancy": 13.92,
+      "intra_cell_mean_tanimoto": 0.2429,
+      "neighbor_cell_mean_tanimoto": 0.1405,
+      "global_mean_tanimoto": 0.0965,
+      "murcko_same_cell_pct": 9.36,
+      "murcko_ring1_pct": 24.05,
+      "murcko_scaffold_pairs": 19178
+    }
+  },
+  "evaluation": {
+    "n_reference": 2458,
+    "n_queries": 615,
+    "mean_true_top1_tanimoto": 0.5159,
+    "bsom_winning_cell": {
+      "mean_candidates": 18.3,
+      "median_candidates": 17.0,
+      "cand_frac_pct": 0.74,
+      "recall@1": 63.41,
+      "recall@5": 49.95,
+      "recall@10": 42.36
+    },
+    "bsom_win_plus_4nbr": {
+      "mean_candidates": 75.5,
+      "median_candidates": 76.0,
+      "cand_frac_pct": 3.07,
+      "recall@1": 72.52,
+      "recall@5": 62.54,
+      "recall@10": 55.51
+    },
+    "bsom_win_plus_8nbr": {
+      "mean_candidates": 131.3,
+      "median_candidates": 134.0,
+      "cand_frac_pct": 5.34,
+      "recall@1": 76.75,
+      "recall@5": 68.68,
+      "recall@10": 63.14
+    },
+    "shuffled_win_plus_4nbr": {
+      "mean_candidates": 72.66,
+      "median_candidates": 72.04,
+      "cand_frac_pct": 2.96,
+      "recall@1": 64.28,
+      "recall@5": 51.16,
+      "recall@10": 43.77
+    },
+    "shuffled_win_plus_8nbr": {
+      "mean_candidates": 127.1,
+      "median_candidates": 126.86,
+      "cand_frac_pct": 5.17,
+      "recall@1": 65.02,
+      "recall@5": 52.26,
+      "recall@10": 45.03
+    },
+    "kmeans_winning_cluster": {
+      "mean_candidates": 71.5,
+      "median_candidates": 50.0,
+      "cand_frac_pct": 2.91,
+      "recall@1": 66.83,
+      "recall@5": 58.31,
+      "recall@10": 50.08
+    },
+    "kmeans_top5_centroids": {
+      "mean_candidates": 416.1,
+      "median_candidates": 427.0,
+      "cand_frac_pct": 16.93,
+      "recall@1": 89.27,
+      "recall@5": 82.73,
+      "recall@10": 77.76
+    },
+    "pca2d_win_plus_8nbr": {
+      "mean_candidates": 125.6,
+      "median_candidates": 124.0,
+      "cand_frac_pct": 5.11,
+      "recall@1": 55.12,
+      "recall@5": 43.09,
+      "recall@10": 37.72
+    }
+  }
+}
