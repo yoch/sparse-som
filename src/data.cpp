@@ -79,6 +79,10 @@ dataset::dataset(const string& filename, int offset)
         getline(myfile, line);
         ++nline;
 
+        // accept CRLF line endings
+        if (line.size() && line.back()=='\r')
+            line.pop_back();
+
         if (line.size()==0)
             continue;
 
@@ -97,7 +101,8 @@ dataset::dataset(const string& filename, int offset)
 */
 
         //TODO: make labels optional ?
-        char * s = strchr(buf, ' ');
+        // the label ends at the first space or tab
+        char * s = strpbrk(buf, " \t");
         if (!s || s==buf)
         {
             throw "no label found. at line: " + to_string(nline);
@@ -111,6 +116,8 @@ dataset::dataset(const string& filename, int offset)
         
         // store this label
         labels.push_back(label);
+
+        while(*s==' ' || *s=='\t') ++s;
 
         // scan values
         while (*s != '#' && *s != '\n' && *s != '\0')
@@ -132,7 +139,7 @@ dataset::dataset(const string& filename, int offset)
             s = end;
 
             // verify separator
-            while(*s==' ') ++s;
+            while(*s==' ' || *s=='\t') ++s;
             if (*s!=':')
             {
                 throw "bad separator '" + string(s, 1)
@@ -166,7 +173,7 @@ dataset::dataset(const string& filename, int offset)
             _indices.push_back(idx);
 
             // skip trailing whitespaces
-            while(*s==' ') ++s;
+            while(*s==' ' || *s=='\t') ++s;
         }
 
         _indptr.push_back(_data.size());

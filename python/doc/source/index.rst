@@ -112,14 +112,10 @@ between ``u`` and ``b`` in grid coordinates (for :const:`RECT` too: a
 diagonal neighbor has ``d2 = 2``; for :const:`HEXA`, in the staggered
 coordinates above).
 
-Only units close enough to the winner are considered (cutoff):
-
-* batch (:class:`~sparse_som.BSom`): units whose topology distance (above) to
-  the winner is at most ``radius + 1``;
-* online (:class:`~sparse_som.Som`): units inside the square window of
-  half-width ``floor(radius)`` rows and columns around the winner, and whose
-  topology distance to the winner is at most ``radius + 1``. For
-  :const:`RECT` this is the ``(2 floor(radius) + 1)`` square.
+Only units close enough to the winner are updated (cutoff): in both engines,
+the units whose topology distance (above) to the winner is at most
+``radius + 1``. For :const:`RECT`, this is the square of half-width
+``floor(radius + 1)`` around the winner.
 
 A zero radius (or ``std=0``) is the limit of the Gaussian: the winner gets
 weight 1 and the other units weight 0. It is allowed as final radius ``rN``

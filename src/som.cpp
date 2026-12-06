@@ -41,12 +41,13 @@ size_t NBSTABLES = 0;
 static float iobuf[BUFSIZE];
 
 
-Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose) :
+Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -56,9 +57,10 @@ Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose) :
     init();
 }
 
-Som::Som(const std::string& filename, topology topo, int verbose) :
+Som::Som(const std::string& filename, topology topo, int verbose, long long seed) :
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -92,6 +94,14 @@ Som::Som(const std::string& filename, topology topo, int verbose) :
         throw "codebook too large in " + filename;
 
     const size_t sz = m_height * m_width * m_dim;
+
+    // check the file holds the sz float32 values before allocating
+    const streampos start = myfile.tellg();
+    myfile.seekg(0, ios::end);
+    const streamoff avail = myfile.tellg() - start;
+    myfile.seekg(start);
+    if (start < 0 || avail < 0 || (unsigned long long) avail < sz * sizeof(float))
+        throw "incomplete codebook in " + filename;
 
     // allocate memory
     codebook = new double[sz];
@@ -183,22 +193,14 @@ static inline void partial_update(const float * const vsp, const int * const ind
 
 void Som::init()
 {
-    unsigned seed = time(NULL);
-#pragma omp parallel firstprivate(seed)
-  {
-#if defined(_OPENMP)
-	// set an unique seed for each thread
-    seed += omp_get_thread_num();
-#endif
-    default_random_engine rng(seed);
+    // sequential, so that a given seed gives the same codebook whatever the
+    // number of threads
     uniform_real_distribution<float> dist(0., 1.);
-
-#pragma omp for
-    for (idx_t k=0; k < m_height*m_width*m_dim; ++k)
+    const size_t sz = m_height * m_width * m_dim;
+    for (size_t k=0; k < sz; ++k)
     {
-        codebook[k] = dist(rng);
+        codebook[k] = dist(m_rng);
     }
-  }
 }
 
 void Som::stabilize(size_t k)
@@ -267,11 +269,17 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
 {
     const int x = kStar % m_width;
     const int y = kStar / m_width;
-    const int r = radius;
-    const int startI = max(0,y-r),
-              stopI = min((int)m_height-1,y+r),
-              startJ = max(0,x-r),
-              stopJ = min((int)m_width-1,x+r);
+    // bounding box of the cutoff (topology distance <= radius + 1), the same
+    // set of units as the batch update; HEXA rows are HEX_H apart and shifted
+    // by up to half a cell
+    const double cutoff = radius + 1;
+    const bool hexa = (m_topo == HEXA);
+    const int ri = min<double>(m_height, floor(hexa ? cutoff / HEX_H : cutoff)),
+              rj = min<double>(m_width, floor(hexa ? cutoff + 0.5 : cutoff));
+    const int startI = max(0,y-ri),
+              stopI = min((int)m_height-1,y+ri),
+              startJ = max(0,x-rj),
+              stopJ = min((int)m_width-1,x+rj);
     const int ind = data.indptr[n];
     const int vsz = data.indptr[n+1] - ind;
     const float * const vsp = &data.data[ind];
@@ -437,7 +445,6 @@ void Som::train(const CSR& data, size_t tmax,
     double Qe = 0;
     const size_t percent = max<size_t>(1, tmax / 100);
 
-    default_random_engine rng(time(NULL));
     uniform_int_distribution<size_t> uidist(0, data.nrows-1);
 
     for (size_t t=1; t <= tmax; ++t)
@@ -465,7 +472,7 @@ void Som::train(const CSR& data, size_t tmax,
             break;
         }
 
-        const size_t k = uidist(rng);
+        const size_t k = uidist(m_rng);
 
         // Get the best match unit
         double dStar;

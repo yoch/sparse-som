@@ -5,6 +5,7 @@ cimport cython
 cimport numpy as np
 from cython cimport view
 from libcpp cimport bool
+import math
 import numpy as np
 import scipy.sparse
 
@@ -190,7 +191,23 @@ def _activation_map(codebook, data):
     return pairwise_distances(codebook, data, metric='euclidean', n_jobs=-1)
 
 
+def _seed(seed):
+    if seed is None:
+        return -1
+    seed = int(seed)
+    if not 0 <= seed < 2 ** 63:
+        raise ValueError("seed must be in [0, 2**63), got %r" % seed)
+    return seed
+
+
+def _check_finite(**params):
+    for name, value in params.items():
+        if not math.isfinite(value):
+            raise ValueError("%s must be finite, got %r" % (name, value))
+
+
 def _check_schedule(name, v0, vN, cool):
+    _check_finite(**{name + '0': v0, name + 'N': vN})
     if v0 < 0 or vN < 0:
         raise ValueError("%s0 and %sN must be non-negative, got %r and %r" % (name, name, v0, vN))
     if cool == cooling.EXPONENTIAL and (v0 <= 0 or vN <= 0):
@@ -209,7 +226,7 @@ cdef extern from "lib/som.h" namespace "som":
         CIRC = 4
 
     cdef cppclass _BSom "som::BSom":
-        _BSom(size_t, size_t, size_t, topology, int)
+        _BSom(size_t, size_t, size_t, topology, int, long long)
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -222,7 +239,7 @@ cdef extern from "lib/som.h" namespace "som":
         topology getTopology()
 
     cdef cppclass _Som "som::Som":
-        _Som(size_t, size_t, size_t, topology, int)
+        _Som(size_t, size_t, size_t, topology, int, long long)
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
@@ -250,14 +267,17 @@ cdef class BSom:
     :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
+    :param seed: seed of the map's random generator (initial codebook),
+        for reproducible results; `None` (default) draws a fresh seed
+    :type seed: int or None
     """
 
     cdef _BSom * c_som
     cdef dict __dict__
     cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0):
-        self.c_som = new _BSom(h, w, d, topol, verbose)
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
+        self.c_som = new _BSom(h, w, d, topol, verbose, _seed(seed))
 
     def __dealloc__(self):
         del self.c_som
@@ -288,6 +308,7 @@ cdef class BSom:
         if r0 == 0:
             r0 = min(self.c_som.gety(), self.c_som.getx()) / 2
         _check_schedule('r', r0, rN, cool)
+        _check_finite(std=std)
         if std < 0:
             raise ValueError("std must be non-negative, got %r" % std)
         W = _working_csr(data, self.c_som.getz())
@@ -362,12 +383,9 @@ cdef class BSom:
         :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        if not scipy.sparse.issparse(data):
-            raise TypeError("data must be a scipy.sparse matrix, got %s" % type(data).__name__)
-        if data.shape[1] != self.dim:
-            raise ValueError("data has %d features (columns), but the map expects %d"
-                             % (data.shape[1], self.dim))
-        return _activation_map(self.codebook, data)
+        # scipy may canonicalize a matrix in place: work on a private copy
+        W = _working_csr(data, self.c_som.getz())
+        return _activation_map(self.codebook, W)
 
     @property
     def topol(self):
@@ -457,14 +475,17 @@ cdef class Som:
     :type topol: :const:`topology.RECT`, :const:`topology.HEXA` or :const:`topology.CIRC`
     :param verbose: verbosity parameter
     :type verbose: int (0..2)
+    :param seed: seed of the map's random generator (initial codebook and order of the training samples),
+        for reproducible results; `None` (default) draws a fresh seed
+    :type seed: int or None
     """
 
     cdef _Som * c_som
     cdef dict __dict__
     cdef object __weakref__
 
-    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0):
-        self.c_som = new _Som(h, w, d, topol, verbose)
+    def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None):
+        self.c_som = new _Som(h, w, d, topol, verbose, _seed(seed))
 
     def __dealloc__(self):
         del self.c_som
@@ -503,6 +524,7 @@ cdef class Som:
             tmax = 10 * data.shape[0]
         _check_schedule('r', r0, rN, rcool)
         _check_schedule('a', a0, aN, acool)
+        _check_finite(std=std)
         if std < 0:
             raise ValueError("std must be non-negative, got %r" % std)
         W = _working_csr(data, self.c_som.getz())
@@ -581,12 +603,9 @@ cdef class Som:
         :returns: the distances, with shape ``(nunits, nsamples)``
         :rtype: 2D :class:`numpy.ndarray`
         """
-        if not scipy.sparse.issparse(data):
-            raise TypeError("data must be a scipy.sparse matrix, got %s" % type(data).__name__)
-        if data.shape[1] != self.dim:
-            raise ValueError("data has %d features (columns), but the map expects %d"
-                             % (data.shape[1], self.dim))
-        return _activation_map(self.codebook, data)
+        # scipy may canonicalize a matrix in place: work on a private copy
+        W = _working_csr(data, self.c_som.getz())
+        return _activation_map(self.codebook, W)
 
     @property
     def topol(self):

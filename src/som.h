@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
+#include <random>
+#include <atomic>
 
 // helper
 template<class T>
@@ -85,6 +87,29 @@ inline double neighborhood(double d2, double radius, double stdCoeff)
 }
 
 
+/*
+ * Seed of a map's random generator: `seed` itself when it is non-negative,
+ * otherwise a fresh seed (random device, clock and a process-wide counter, so
+ * that maps created at the same time differ).
+ */
+inline unsigned long long make_seed(long long seed)
+{
+    if (seed >= 0)
+        return (unsigned long long) seed;
+    static std::atomic<unsigned long long> counter(0);
+    unsigned long long s = (unsigned long long)
+        std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    try
+    {
+        std::random_device rd;
+        s ^= ((unsigned long long) rd() << 32) ^ rd();
+    }
+    catch (...)
+    {}
+    return s + 0x9E3779B97F4A7C15ULL * ++counter;
+}
+
+
 namespace som {
 
 enum topology
@@ -105,8 +130,9 @@ class Som
 
 public:
 
-    Som(size_t, size_t, size_t, topology=RECT, int=0);
-    Som(const std::string& filename, topology=RECT, int=0);
+    // seed < 0: random seed (see make_seed)
+    Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
+    Som(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~Som();
 
     void train(const CSR&, size_t tmax,
@@ -149,6 +175,8 @@ private:
 	int m_verbose;
     double (*fdist) (int, int, int, int, double&);
 
+    std::mt19937_64 m_rng;  // codebook init and online sample selection
+
     double* codebook;
     double* squared_sum;
     double* w_coeff;
@@ -161,8 +189,9 @@ class BSom
 
 public:
 
-    BSom(size_t, size_t, size_t, topology=RECT, int=0);
-    BSom(const std::string& filename, topology=RECT, int=0);
+    // seed < 0: random seed (see make_seed)
+    BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
+    BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~BSom();
 
     void train(const CSR&, size_t tcoef,
@@ -204,6 +233,8 @@ private:
     topology m_topo;
     int m_verbose;
     double (*fdist) (int, int, int, int, double&);
+
+    std::mt19937_64 m_rng;  // codebook init
 
     float* codebook;
 };

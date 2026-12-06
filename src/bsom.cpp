@@ -29,12 +29,13 @@ using namespace som;
 //size_t SKIPPED = 0;
 
 
-BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose) :
+BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long seed) :
     m_height(h),
     m_width(w),
     m_dim(d),
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -43,9 +44,10 @@ BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose) :
     init();
 }
 
-BSom::BSom(const std::string& filename, topology topo, int verbose) :
+BSom::BSom(const std::string& filename, topology topo, int verbose, long long seed) :
     m_topo(topo),
-    m_verbose(verbose)
+    m_verbose(verbose),
+    m_rng(make_seed(seed))
 {
     setTopology(topo);
 
@@ -79,6 +81,14 @@ BSom::BSom(const std::string& filename, topology topo, int verbose) :
         throw "codebook too large in " + filename;
 
     const size_t sz = m_height * m_width * m_dim;
+
+    // check the file holds the sz float32 values before allocating
+    const streampos start = myfile.tellg();
+    myfile.seekg(0, ios::end);
+    const streamoff avail = myfile.tellg() - start;
+    myfile.seekg(start);
+    if (start < 0 || avail < 0 || (unsigned long long) avail < sz * sizeof(float))
+        throw "incomplete codebook in " + filename;
 
     // allocate memory
     codebook = new float[sz];
@@ -158,22 +168,14 @@ static inline float euclideanDistanceSq(const float * const vsp, const int * con
 /// init codebook at random
 void BSom::init()
 {
-    unsigned seed = time(NULL);
-#pragma omp parallel firstprivate(seed)
-  {
-#if defined(_OPENMP)
-    // set an unique seed for each thread
-    seed += omp_get_thread_num();
-#endif
-    default_random_engine rng(seed);
+    // sequential, so that a given seed gives the same codebook whatever the
+    // number of threads
     uniform_real_distribution<float> dist(0., 1.);
-
-#pragma omp for
-    for (idx_t k=0; k < m_height*m_width*m_dim; ++k)
+    const size_t sz = m_height * m_width * m_dim;
+    for (size_t k=0; k < sz; ++k)
     {
-        codebook[k] = dist(rng);
+        codebook[k] = dist(m_rng);
     }
-  }
 }
 
 void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, size_t * const second, bool correct) const

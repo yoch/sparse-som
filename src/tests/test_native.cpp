@@ -111,6 +111,41 @@ static void test_codebook_io()
     check_load_error<SOM>("2 x 3\n", "bad header");
     check_load_error<SOM>("0 3 3\n", "bad header");
     check_load_error<SOM>("2 -3 3\n", "bad header");
+    // a corrupted header announcing a huge codebook: rejected before allocating
+    check_load_error<SOM>("100000 100000 100000\nabcd", "incomplete codebook");
+}
+
+template<class SOM>
+static void test_seed()
+{
+    SOM a(3, 2, 5, som::RECT, 0, 42), b(3, 2, 5, som::RECT, 0, 42), c(3, 2, 5, som::RECT, 0, 43);
+    SOM r1(3, 2, 5), r2(3, 2, 5);
+    bool same_ab = true, same_ac = true, same_r = true;
+    for (size_t k=0; k < 30; ++k)
+    {
+        same_ab &= a._codebookptr()[k] == b._codebookptr()[k];
+        same_ac &= a._codebookptr()[k] == c._codebookptr()[k];
+        same_r &= r1._codebookptr()[k] == r2._codebookptr()[k];
+    }
+    CHECK(same_ab);
+    CHECK(!same_ac);
+    CHECK(!same_r);     // created at the same time, without a seed
+}
+
+/////////////////////////////// LIBSVM parser ///////////////////////////////
+
+static void test_parser()
+{
+    // CRLF line endings, tab separators, blank and comment lines
+    write_file("test_parse.txt", "a 0:1 1:2\r\nb\t0:3\t2:1 \r\n\r\n# comment\r\nc \r\n");
+    dataset d("test_parse.txt");
+    CHECK(d.nrows == 3);
+    CHECK(d.ncols == 3);
+    CHECK(d.nnz == 4);
+    CHECK(d.labels.size() == 3 && d.labels[0] == "a" && d.labels[1] == "b" && d.labels[2] == "c");
+    CHECK(d.indptr[1] == 2 && d.indptr[2] == 4 && d.indptr[3] == 4);
+    CHECK(d.indices[2] == 0 && d.indices[3] == 2 && d.data[2] == 3.f && d.data[3] == 1.f);
+    remove("test_parse.txt");
 }
 
 /////////////////////////////// #17: -N normalization ///////////////////////////////
@@ -218,6 +253,9 @@ int main()
 {
     test_codebook_io<som::Som>();
     test_codebook_io<som::BSom>();
+    test_seed<som::Som>();
+    test_seed<som::BSom>();
+    test_parser();
     test_normalize();
 
     if (failures)

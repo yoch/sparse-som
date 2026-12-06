@@ -765,3 +765,78 @@ def test_activation_map_layout(cls, sklearn, monkeypatch):
             expected = np.linalg.norm(cb[y, x].astype(float) - dense[n])
             assert act[k, n] == pytest.approx(expected, rel=1e-5, abs=1e-6)
     np.testing.assert_allclose(act.reshape(H, W, N)[1, 2], act[1 * W + 2])
+
+
+########################## review follow-ups ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+@pytest.mark.parametrize('kind', ['duplicate', 'unsorted', 'float64'])
+def test_activation_map_does_not_modify_input(cls, sklearn, kind, monkeypatch):
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    dense, variants = _variants()
+    X = variants[kind]
+    before = {name: getattr(X, name).copy() for name in ('data', 'indices', 'indptr')}
+    cb = np.array([[[3, 0, 0], [0, 3, 0]], [[1, 1, 0.5], [2, 0, 1]]], dtype=_dtype(cls))
+    act = _make(cls, cb).activation_map(X)
+    expected = np.sqrt(((cb.reshape(-1, 3)[:, None, :].astype(float) - dense[None]) ** 2).sum(-1))
+    np.testing.assert_allclose(act, expected, rtol=1e-5, atol=1e-6)
+    for name, arr in before.items():
+        np.testing.assert_array_equal(getattr(X, name), arr)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_seed(cls):
+    np.testing.assert_array_equal(cls(3, 4, 5, seed=7).codebook, cls(3, 4, 5, seed=7).codebook)
+    assert not np.array_equal(cls(3, 4, 5, seed=7).codebook, cls(3, 4, 5, seed=8).codebook)
+    # without a seed, maps created at the same time differ
+    assert not np.array_equal(cls(3, 4, 5).codebook, cls(3, 4, 5).codebook)
+    with pytest.raises(ValueError):
+        cls(2, 2, 2, seed=-1)
+
+
+def test_som_seed_reproducible_training():
+    X = sp.random(30, 6, density=0.5, format='csr', dtype='f', random_state=0)
+    a, b = Som(3, 3, 6, seed=1), Som(3, 3, 6, seed=1)
+    a.train(X, tmax=200)
+    b.train(X, tmax=200)
+    np.testing.assert_array_equal(a.codebook, b.codebook)
+    assert 'seed' in SomClassifier(Som, 2, 2, seed=3).params()
+
+
+@pytest.mark.parametrize('param', ['r0', 'rN', 'a0', 'aN', 'std'])
+@pytest.mark.parametrize('value', [float('nan'), float('inf')])
+def test_som_rejects_non_finite_parameters(param, value):
+    som = Som(2, 2, 2)
+    cb = som.codebook.copy()
+    with pytest.raises(ValueError, match='finite'):
+        som.train(sp.csr_matrix(np.eye(2)), tmax=5, **{param: value})
+    np.testing.assert_array_equal(som.codebook, cb)
+
+
+@pytest.mark.parametrize('param', ['r0', 'rN', 'std'])
+def test_bsom_rejects_non_finite_parameters(param):
+    som = BSom(2, 2, 2)
+    with pytest.raises(ValueError, match='finite'):
+        som.train(sp.csr_matrix(np.eye(2)), epochs=2, **{param: float('nan')})
+
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('radius', [0.9, 1.6])
+def test_som_online_cutoff_matches_batch(topol, radius):
+    # one update at a constant radius: every unit within the cutoff
+    # (topology distance <= radius + 1) moves, as in the batch update
+    H, W, std, alpha = 5, 5, 1.0, 0.5
+    cb = np.full((H, W, 2), 5.0)
+    cb[2, 2] = [1.0, 1.0]
+    x = np.array([1.0, 2.0])
+    som = _make(Som, cb, topol)
+    som.train(sp.csr_matrix([x], dtype=np.float32), tmax=1, r0=radius, rN=radius,
+              a0=alpha, aN=alpha, std=std)
+    expected = cb.copy()
+    for i in range(H):
+        for j in range(W):
+            dist, d2 = ref_grid_distance(topol, 2, 2, i, j)
+            if dist <= radius + 1:
+                expected[i, j] += alpha * ref_weight(d2, radius, std) * (x - cb[i, j])
+    np.testing.assert_allclose(som.codebook, expected, rtol=1e-12, atol=1e-12)
