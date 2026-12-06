@@ -1017,3 +1017,42 @@ def test_init_from_data_empty_rejected(cls):
     empty = sp.csr_matrix((0, 4), dtype=np.float32)
     with pytest.raises(ValueError, match='empty'):
         cls(2, 2, 4, seed=0).init_from_data(empty)
+########################## frozen projector (#25) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_frozen_projector_equivalence_and_isolation(cls, topol):
+    X = sp.random(60, 20, density=0.3, format='csr', dtype='f', random_state=0)
+    som = cls(3, 4, 20, topol=topol, seed=42)
+    proj = som.freeze()
+    assert proj.nrows == 3 and proj.ncols == 4 and proj.dim == 20 and proj.topol == topol
+    assert proj.memory_bytes > 0
+
+    ref_bmus = som.bmus(X, tg_error=True, qt_error=True)
+    ref_te, ref_qe = som.topographic_error, som.quantization_error
+
+    # Full diagnostics match exactly
+    p_bmus = proj.bmus(X, tg_error=True, qt_error=True)
+    np.testing.assert_array_equal(p_bmus, ref_bmus)
+    assert proj.topographic_error == pytest.approx(ref_te, abs=1e-12)
+    assert proj.quantization_error == pytest.approx(ref_qe, rel=1e-6, abs=1e-6)
+
+    # Single-row queries without diagnostics match bulk projection
+    p_bmus_min = proj.bmus(X)
+    np.testing.assert_array_equal(p_bmus_min, ref_bmus)
+    assert proj.topographic_error is None and proj.quantization_error is None
+    for i in range(10):
+        np.testing.assert_array_equal(proj.bmus(X[i:i+1]), ref_bmus[i:i+1])
+
+    # Mutating writable codebook view, setter, or retraining cannot stale the frozen snapshot
+    som.codebook[0, 0, 0] = 1e6
+    som.codebook = np.zeros_like(som.codebook)
+    if cls is Som:
+        som.train(X, tmax=50)
+    else:
+        som.train(X, epochs=2)
+    np.testing.assert_array_equal(proj.bmus(X), ref_bmus)
+
+    # Direct instantiation is disallowed
+    with pytest.raises(TypeError):
+        FrozenProjector()

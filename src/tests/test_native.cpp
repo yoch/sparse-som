@@ -325,6 +325,51 @@ static void test_init_from_data()
     remove("test_init.txt");
 }
 
+/////////////////////////////// #25: frozen projector ///////////////////////////////
+
+template<class SOM, class D>
+static void test_frozen_projector()
+{
+    write_file("test_proj.txt",
+               "a 0:3 1:4\n"
+               "b 0:1 2:5\n"
+               "c 1:2 3:7\n"
+               "d 0:3 1:4\n");
+    dataset ds("test_proj.txt");
+
+    SOM s(2, 3, ds.ncols, som::HEXA, 0, 42);
+    auto* proj = s.freeze();
+
+    // Exact equivalence with getBmus (both full diagnostics and bmus-only)
+    vector<size_t> b_ref(ds.nrows), s_ref(ds.nrows), b_p(ds.nrows), s_p(ds.nrows), b_min(ds.nrows);
+    vector<D> d_ref(ds.nrows), d_p(ds.nrows);
+    s.getBmus(ds, b_ref.data(), d_ref.data(), s_ref.data(), true);
+    proj->getBmus(ds, b_p.data(), d_p.data(), s_p.data(), true);
+    proj->getBmus(ds, b_min.data(), (D*)nullptr, nullptr, false);
+
+    for (int i = 0; i < ds.nrows; ++i)
+    {
+        CHECK(b_p[i] == b_ref[i]);
+        CHECK(b_min[i] == b_ref[i]);
+        CHECK(s_p[i] == s_ref[i]);
+        CHECK(fabs((double)d_p[i] - (double)d_ref[i]) < 1e-6);
+    }
+    CHECK(fabs(proj->topographicError(b_p.data(), s_p.data(), ds.nrows)
+               - s.topographicError(b_ref.data(), s_ref.data(), ds.nrows)) < 1e-12);
+
+    // Immutability: mutating source codebook does NOT affect frozen snapshot
+    for (size_t k = 0; k < 6 * (size_t)ds.ncols; ++k)
+        s._codebookptr()[k] = 9999.0;
+
+    vector<size_t> b_after(ds.nrows);
+    proj->getBmus(ds, b_after.data(), (D*)nullptr, nullptr, false);
+    for (int i = 0; i < ds.nrows; ++i)
+        CHECK(b_after[i] == b_ref[i]);
+
+    delete proj;
+    remove("test_proj.txt");
+}
+
 int main()
 {
     test_codebook_io<som::Som>();
@@ -335,6 +380,8 @@ int main()
     test_normalize();
     test_init_from_data<som::Som>();
     test_init_from_data<som::BSom>();
+    test_frozen_projector<som::Som, double>();
+    test_frozen_projector<som::BSom, float>();
 
     if (failures)
     {

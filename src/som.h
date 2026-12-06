@@ -3,6 +3,7 @@
 
 
 #include "data.h"
+#include "projector.h"
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -312,10 +313,11 @@ void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, c
             bmus[i] = k1;
             b2[i] = k2;
         }
-        else
+        else if (dsts)
             d1 = sparse_sqdist(vsp, vind, vsz, codebook + bmus[i] * dim, w2[bmus[i]]);
 
-        dsts[i] = (D) (correct ? d1 : d1 - x2);
+        if (dsts)
+            dsts[i] = (D) (correct ? d1 : d1 - x2);
         if (second)
             second[i] = b2[i];
     }
@@ -417,6 +419,7 @@ public:
                double stdCoeff=0.3, cooling rc=LINEAR, cooling ac=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, double * const dsts, size_t * const second=NULL, bool correct=false) const;
+    Projector<double>* freeze() const { return new Projector<double>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 
@@ -477,6 +480,7 @@ public:
                float r0, float rN=0.f, float stdCoef=0.3, cooling rc=LINEAR);
 
     void getBmus(const CSR&, size_t * const bmus, float * const dsts, size_t * const second=NULL, bool correct=false) const;
+    Projector<float>* freeze() const { return new Projector<float>(codebook, m_height, m_width, m_dim, (int)m_topo, fdist); }
     double topographicError(size_t * const bmus, size_t * const second, size_t n) const;
     std::vector<label_counter> calibrate(const dataset& dataSet) const;
 

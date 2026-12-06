@@ -257,11 +257,32 @@ cdef extern from "lib/som.h" namespace "som":
         HEXA = 6
         CIRC = 4
 
+    cdef cppclass _ProjectorF "som::Projector<float>":
+        void getBmus(const CSR&, size_t *, float *, size_t *, bool)
+        _ProjectorF* freeze()
+        double topographicError(const size_t *, const size_t *, size_t)
+        size_t getx()
+        size_t gety()
+        size_t getz()
+        int getTopologyVal()
+        size_t memoryBytes()
+
+    cdef cppclass _ProjectorD "som::Projector<double>":
+        void getBmus(const CSR&, size_t *, double *, size_t *, bool)
+        _ProjectorD* freeze()
+        double topographicError(const size_t *, const size_t *, size_t)
+        size_t getx()
+        size_t gety()
+        size_t getz()
+        int getTopologyVal()
+        size_t memoryBytes()
+
     cdef cppclass _BSom "som::BSom":
         _BSom(size_t, size_t, size_t, topology, int, long long)
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, float, float, float, cooling)
         void getBmus(const CSR&, size_t *, float *, size_t *, bool)
+        _ProjectorF* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
         size_t getx()
         size_t gety()
@@ -276,6 +297,7 @@ cdef extern from "lib/som.h" namespace "som":
         void initFromData(const CSR&) except +
         void train(const CSR&, size_t, double, double, double, double, double, cooling, cooling)
         void getBmus(const CSR&, size_t *, double *, size_t *, bool)
+        _ProjectorD* freeze()
         double topographicError(size_t * const bmus, size_t * const second, size_t n)
         size_t getx()
         size_t gety()
@@ -400,7 +422,21 @@ cdef class BSom:
         that direct distance (see :ref:`precision`). The data are used as
         float32.
         """
-        bmus, seconds, mdst = self._bmus_and_seconds(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[float, ndim=1] mdst
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef float* dsts_ptr = NULL
+        cdef size_t* sec_ptr = NULL
+        if qt_error:
+            mdst = np.empty(m.nrows, dtype=np.single)
+            dsts_ptr = <float*> mdst.data
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, bool(qt_error))
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -410,6 +446,19 @@ cdef class BSom:
         else:
             self.quantization_error = None
         return self._to_bmus(bmus)
+
+    def freeze(self):
+        """\
+        Return an immutable :class:`FrozenProjector` snapshot of this map for
+        low-latency single-query and small-batch projection.
+
+        Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
+        affect the returned projector.
+        """
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        proj.c_proj_f = self.c_som.freeze()
+        proj.c_proj_d = NULL
+        return proj
 
     def _bmus_and_seconds(self, data):
         W = _working_csr(data, self.c_som.getz())
@@ -662,7 +711,21 @@ cdef class Som:
         that direct distance (see :ref:`precision`). The data are used as
         float32.
         """
-        bmus, seconds, mdst = self._bmus_and_seconds(data)
+        W = _working_csr(data, self.c_som.getz())
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[double, ndim=1] mdst
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef double* dsts_ptr = NULL
+        cdef size_t* sec_ptr = NULL
+        if qt_error:
+            mdst = np.empty(m.nrows, dtype=np.double)
+            dsts_ptr = <double*> mdst.data
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+        self.c_som.getBmus(m, <size_t*> bmus.data, dsts_ptr, sec_ptr, bool(qt_error))
         if tg_error:
             self.topographic_error = self._topographic_error(bmus, seconds, bmus.shape[0])
         else:
@@ -672,6 +735,19 @@ cdef class Som:
         else:
             self.quantization_error = None
         return self._to_bmus(bmus)
+
+    def freeze(self):
+        """\
+        Return an immutable :class:`FrozenProjector` snapshot of this map for
+        low-latency single-query and small-batch projection.
+
+        Subsequent writes to ``self.codebook`` or calls to :meth:`train` do not
+        affect the returned projector.
+        """
+        cdef FrozenProjector proj = FrozenProjector.__new__(FrozenProjector)
+        proj.c_proj_f = NULL
+        proj.c_proj_d = self.c_som.freeze()
+        return proj
 
     def _bmus_and_seconds(self, data):
         W = _working_csr(data, self.c_som.getz())
@@ -797,3 +873,97 @@ cdef class Som:
     @verbose.setter
     def verbose(self, int v):
         self.c_som.setverb(v)
+
+
+cdef class FrozenProjector:
+    """\
+    Read-only snapshot of a fitted :class:`Som` or :class:`BSom` for fast
+    single-query and small-batch BMU projection.
+
+    Created via :meth:`Som.freeze` or :meth:`BSom.freeze`. Caches the
+    transposed codebook and precomputed prototype norms in an immutable
+    private buffer so mutations to the source map's codebook or retraining
+    cannot silently stale the cache.
+    """
+
+    cdef _ProjectorF* c_proj_f
+    cdef _ProjectorD* c_proj_d
+    cdef dict __dict__
+    cdef object __weakref__
+
+    def __cinit__(self):
+        self.c_proj_f = NULL
+        self.c_proj_d = NULL
+
+    def __dealloc__(self):
+        if self.c_proj_f != NULL:
+            del self.c_proj_f
+            self.c_proj_f = NULL
+        if self.c_proj_d != NULL:
+            del self.c_proj_d
+            self.c_proj_d = NULL
+
+    def __init__(self):
+        raise TypeError("FrozenProjector cannot be instantiated directly; use som.freeze()")
+
+    def _to_bmus(self, bmus):
+        YX = np.unravel_index(bmus, (self.nrows, self.ncols))
+        return np.vstack(YX).transpose()
+
+    def bmus(self, data, tg_error=False, qt_error=False):
+        """\
+        Project sparse rows onto the frozen map, computing only requested
+        outputs (``tg_error`` and/or ``qt_error``).
+        """
+        W = _working_csr(data, self.dim)
+        cdef CSR m
+        _csr_view(&m, W)
+        cdef np.ndarray[size_t, ndim=1] bmus = np.empty(m.nrows, dtype=np.uintp)
+        cdef np.ndarray[size_t, ndim=1] seconds
+        cdef size_t* sec_ptr = NULL
+        if tg_error:
+            seconds = np.empty(m.nrows, dtype=np.uintp)
+            sec_ptr = <size_t*> seconds.data
+
+        cdef np.ndarray[float, ndim=1] mdst_f
+        cdef np.ndarray[double, ndim=1] mdst_d
+        cdef float* dsts_f = NULL
+        cdef double* dsts_d = NULL
+
+        if self.c_proj_f != NULL:
+            if qt_error:
+                mdst_f = np.empty(m.nrows, dtype=np.single)
+                dsts_f = <float*> mdst_f.data
+            self.c_proj_f.getBmus(m, <size_t*> bmus.data, dsts_f, sec_ptr, bool(qt_error))
+            self.topographic_error = self.c_proj_f.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
+            self.quantization_error = np.sqrt(mdst_f, out=mdst_f).mean() if qt_error else None
+        else:
+            if qt_error:
+                mdst_d = np.empty(m.nrows, dtype=np.double)
+                dsts_d = <double*> mdst_d.data
+            self.c_proj_d.getBmus(m, <size_t*> bmus.data, dsts_d, sec_ptr, bool(qt_error))
+            self.topographic_error = self.c_proj_d.topographicError(<size_t*> bmus.data, sec_ptr, m.nrows) if tg_error else None
+            self.quantization_error = np.sqrt(mdst_d, out=mdst_d).mean() if qt_error else None
+
+        return self._to_bmus(bmus)
+
+    @property
+    def nrows(self):
+        return self.c_proj_f.gety() if self.c_proj_f != NULL else self.c_proj_d.gety()
+
+    @property
+    def ncols(self):
+        return self.c_proj_f.getx() if self.c_proj_f != NULL else self.c_proj_d.getx()
+
+    @property
+    def dim(self):
+        return self.c_proj_f.getz() if self.c_proj_f != NULL else self.c_proj_d.getz()
+
+    @property
+    def topol(self):
+        cdef int v = self.c_proj_f.getTopologyVal() if self.c_proj_f != NULL else self.c_proj_d.getTopologyVal()
+        return topology(v)
+
+    @property
+    def memory_bytes(self):
+        return self.c_proj_f.memoryBytes() if self.c_proj_f != NULL else self.c_proj_d.memoryBytes()
