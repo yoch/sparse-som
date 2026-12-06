@@ -256,7 +256,7 @@ def _direct_sqdist(codebook, w2, X, units, rows):
     wu2 = w2[units]
     off = wu2 - wnz
     bound = 2. ** 26 * (codebook.shape[1] + lengths + 1) * np.finfo(np.float64).eps * wu2
-    for p in np.flatnonzero(~(off > bound)):
+    for p in np.flatnonzero(off < bound):     # a zero unit (bound 0) is skipped
         wp = codebook[units[p]].astype(np.float64)
         wp[X.indices[starts[p]:starts[p] + lengths[p]]] = 0
         off[p] = np.dot(wp, wp)
