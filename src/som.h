@@ -8,6 +8,8 @@
 #include <string>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
+#include <algorithm>
 #include <chrono>
 
 // helper
@@ -23,6 +25,28 @@ inline double get_wall_time()
 }
 
 
+/*
+ * Grid geometry (shared by both engines, by the topographic error and,
+ * in Python, by the U-matrix).
+ *
+ * Units are addressed by (row, column) = (y, x), with k = y * width + x.
+ * Each distance function returns the distance used for the neighborhood
+ * cutoff and the topographic error, and stores in d2 the squared distance
+ * used by the Gaussian neighborhood weight.
+ *
+ * - CIRC: Euclidean distance on the square grid; the 4 orthogonal cells are
+ *   at distance 1.
+ * - RECT: Chebyshev distance on the square grid (cutoff), so the 8 cells
+ *   around a unit are at distance 1; d2 is still the Euclidean squared
+ *   distance (diagonal cells weigh exp(-2 / (2 sigma^2))).
+ * - HEXA: staggered rows ("odd-r" offset layout): odd rows are shifted half
+ *   a cell to the right and rows are sqrt(3)/2 apart, so every interior unit
+ *   has 6 neighbors at distance exactly 1: (y, x-1), (y, x+1), and in rows
+ *   y-1 and y+1 the columns x-1 and x for an even row y, x and x+1 for an
+ *   odd row y. Euclidean distance in those coordinates is used for both the
+ *   cutoff and the weight.
+ */
+
 #define HEX_H 0.8660254037844386
 
 inline double eucdist (int y, int x, int i, int j, double & d2)
@@ -33,8 +57,9 @@ inline double eucdist (int y, int x, int i, int j, double & d2)
 
 inline double eucdist_hexa(int y, int x, int i, int j, double & d2)
 {
-    double x6 = (x&1) ? 0.5 + x : x;
-    double j6 = (j&1) ? 0.5 + j : j;
+    // odd rows are shifted by half a cell to the right
+    const double x6 = x + 0.5 * (y & 1);
+    const double j6 = j + 0.5 * (i & 1);
     d2 = squared((i-y)*HEX_H) + squared(j6-x6);
     return std::sqrt(d2);
 }
@@ -43,6 +68,20 @@ inline double rectdist(int y, int x, int i, int j, double & d2)
 {
     d2 = squared(i-y) + squared(j-x); // regular d^2
     return std::max(std::abs(i-y),std::abs(j-x));
+}
+
+/*
+ * Gaussian neighborhood weight h = exp(-d2 / (2 sigma^2)), with
+ * sigma = radius * stdCoeff.
+ * When sigma is zero (radius 0 or stdCoeff 0), the limit is used: the winner
+ * (d2 == 0) has weight 1 and every other unit has weight 0.
+ */
+inline double neighborhood(double d2, double radius, double stdCoeff)
+{
+    const double sigma = radius * stdCoeff;
+    if (!(sigma > 0.))
+        return d2 == 0. ? 1. : 0.;
+    return std::exp(-d2 / (2. * sigma * sigma));
 }
 
 

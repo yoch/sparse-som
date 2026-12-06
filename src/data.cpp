@@ -13,6 +13,11 @@
 using namespace std;
 
 
+/*
+ * Scale each row to unit Euclidean norm and refresh the cached squared norms
+ * (_sqsum) from the normalized values. Rows of norm zero are left unchanged
+ * (their squared norm stays 0).
+ */
 void CSR::normalize()
 {
     assert(_sqsum != NULL);
@@ -20,17 +25,24 @@ void CSR::normalize()
 #pragma omp parallel for
     for (int i=0; i<nrows; ++i)
     {
+        if (!(_sqsum[i] > 0.f))
+            continue;
+
         const float norm = std::sqrt(_sqsum[i]);
+        double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
             data[j] /= norm;
+            sumOfSquares += (double) data[j] * data[j];
         }
+        _sqsum[i] = sumOfSquares;
     }
 }
 
 void CSR::initSqSum()
 {
-    _sqsum = new float[nrows];
+    if (!_sqsum)
+        _sqsum = new float[nrows];
 
 #pragma omp parallel for
     for (int i=0; i < nrows; ++i)
@@ -38,7 +50,7 @@ void CSR::initSqSum()
         double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
-            sumOfSquares += data[j] * data[j];
+            sumOfSquares += (double) data[j] * data[j];
         }
         _sqsum[i] = sumOfSquares;
     }

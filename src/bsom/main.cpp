@@ -34,7 +34,7 @@ static void usage(const char* name)
     exit(-1);
 }
 
-int main(int argc, char *argv[])
+static int run(int argc, char *argv[])
 {
     int x=-1, y=-1, d=-1, tcoef=-1, n;
     float r0=-1, rN=0.5, sc=0.3;
@@ -263,4 +263,17 @@ int main(int argc, char *argv[])
     }
 
     return 0 ;
+}
+
+int main(int argc, char *argv[])
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    catch(const string& err)
+    {
+        cerr << err << endl;
+        return -1;
+    }
 }

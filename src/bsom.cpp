@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <cstdint>
 
 #if defined(_OPENMP)
     #include <omp.h>
@@ -64,18 +65,32 @@ BSom::BSom(const std::string& filename, topology topo, int verbose) :
     getline(myfile, header);
 
     istringstream iss(header);
-    iss >> m_height >> m_width >> m_dim;
+    long long h = 0, w = 0, d = 0;
+    iss >> h >> w >> d;
 
-    if (iss.fail())
+    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
         throw "bad header in " + filename;
+
+    m_height = h;
+    m_width = w;
+    m_dim = d;
+
+    if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(float) / (m_height * m_width))
+        throw "codebook too large in " + filename;
+
+    const size_t sz = m_height * m_width * m_dim;
 
     // allocate memory
-    codebook = new float[m_height * m_width * m_dim];
+    codebook = new float[sz];
 
-    myfile.read((char*)codebook, m_height * m_width * m_dim * sizeof(*codebook));
+    myfile.read((char*)codebook, sz * sizeof(*codebook));
 
-    if (myfile.fail())
-        throw "bad header in " + filename;
+    if ((size_t) myfile.gcount() != sz * sizeof(*codebook))
+    {
+        delete [] codebook;
+        codebook = NULL;
+        throw "incomplete codebook in " + filename;
+    }
 
     myfile.close();
 
@@ -238,8 +253,6 @@ void BSom::getBmus(const CSR& data, size_t * const bmus, float * const dsts, siz
 void BSom::update(const CSR& data, const float radius, const float stdCoef, size_t * const bmus)
 {
 //    SKIPPED = 0;
-    const double gamma = -1. / (2. * squared(radius * stdCoef));
-
 #pragma omp parallel // shared(data)
  {
     float * const numerator = new float[m_dim];
@@ -270,7 +283,9 @@ void BSom::update(const CSR& data, const float radius, const float stdCoef, size
             if (fdist(y, x, i, j, d2) > radius+1)
                 continue;
 
-            const float h = exp(gamma * d2);
+            const float h = neighborhood(d2, radius, stdCoef);
+            if (h == 0.f)
+                continue;
 
             denominator += h;
             for (int it=0; it<vsz; ++it)
@@ -389,7 +404,9 @@ void BSom::train(const CSR& data, size_t tmax,
 
     for (size_t t=1; t<=tmax; ++t)
     {
-        const float ratio = (double)(t-1) / (tmax-1);
+        // epoch t uses ratio (t-1)/(tmax-1): the first epoch uses r0 and the
+        // last one rN; a single epoch is the last one, so it uses rN.
+        const float ratio = (tmax > 1) ? (double)(t-1) / (tmax-1) : 1.;
 
         switch (rcool) {
         case EXPONENTIAL:

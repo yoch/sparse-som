@@ -45,6 +45,16 @@ jobs:
         shell: bash
         run: python -W error::SyntaxWarning -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
 
+  native:
+    name: native (C++ library and CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the CLI tools
+        run: make -C src all
+      - name: Native tests
+        run: make -C src test
+
   docs:
     name: docs (as on Read the Docs)
     runs-on: ubuntu-latest

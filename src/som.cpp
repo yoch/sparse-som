@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cassert>
 #include <sstream>
+#include <cstdint>
 
 #if defined(_OPENMP)
     #include <omp.h>
@@ -32,8 +33,11 @@ size_t NBSTABLES = 0;
 #define SQRT2 1.4142135623730951
 
 
-#define BUFSIZE 16777216
-// IO buffer (64 Mo)
+// IO buffer (64 Mo by default), in number of floats; overridable for tests
+#ifndef SOM_IO_BUFSIZE
+#define SOM_IO_BUFSIZE 16777216
+#endif
+#define BUFSIZE ((size_t) SOM_IO_BUFSIZE)
 static float iobuf[BUFSIZE];
 
 
@@ -74,25 +78,37 @@ Som::Som(const std::string& filename, topology topo, int verbose) :
     getline(myfile, header);
 
     istringstream iss(header);
-    iss >> m_height >> m_width >> m_dim;
+    long long h = 0, w = 0, d = 0;
+    iss >> h >> w >> d;
 
-    if (iss.fail())
+    if (iss.fail() || h <= 0 || w <= 0 || d <= 0)
         throw "bad header in " + filename;
+
+    m_height = h;
+    m_width = w;
+    m_dim = d;
+
+    if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(double) / (m_height * m_width))
+        throw "codebook too large in " + filename;
 
     const size_t sz = m_height * m_width * m_dim;
 
     // allocate memory
     codebook = new double[sz];
 
+    // the codebook is stored as float32 values; read it block by block
     for (size_t k=0; k < sz; k+=BUFSIZE)
     {
-        size_t toread = min<size_t>(BUFSIZE, sz - k);
-        myfile.read((char*)iobuf, sz * sizeof(*iobuf));
+        const size_t toread = min<size_t>(BUFSIZE, sz - k);
+        myfile.read((char*)iobuf, toread * sizeof(*iobuf));
+        if ((size_t) myfile.gcount() != toread * sizeof(*iobuf))
+        {
+            delete [] codebook;
+            codebook = NULL;
+            throw "incomplete codebook in " + filename;
+        }
         copy(iobuf, iobuf + toread, codebook + k);
     }
-
-    if (myfile.fail())
-        throw "bad header in " + filename;
 
     myfile.close();
 
@@ -256,8 +272,6 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
               stopI = min((int)m_height-1,y+r),
               startJ = max(0,x-r),
               stopJ = min((int)m_width-1,x+r);
-    const double gamma = -1. / (2 * squared(radius * stdCoeff));
-
     const int ind = data.indptr[n];
     const int vsz = data.indptr[n+1] - ind;
     const float * const vsp = &data.data[ind];
@@ -276,9 +290,24 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
                 continue;
 
             const size_t idx = i * m_width + j;
-            const double neighborhood = exp(gamma * d2);
-            const double a = alpha * neighborhood;
-            const double b = 1. - a; // beware, if b==0 then calculus goes wrong
+            const double h = neighborhood(d2, radius, stdCoeff);
+            if (h == 0.)
+                continue;
+
+            const double a = alpha * h;
+            const double b = 1. - a;
+
+            if (b == 0.)
+            {
+                // w_{t+1} = v exactly; the scaled update would divide by zero
+                double * const w = codebook + idx * m_dim;
+                fill_n(w, m_dim, 0.);
+                for (int it=0; it < vsz; ++it)
+                    w[vind[it]] = vsp[it];
+                w_coeff[idx] = 1.;
+                squared_sum[idx] = data._sqsum[n];
+                continue;
+            }
 
             // calculate and store {w_{t+1}}^2
             squared_sum[idx] = squared(b) * squared_sum[idx] +
@@ -331,7 +360,7 @@ void Som::getBmus(const CSR& data, size_t * const bmus, double * const dsts, siz
             const int * const vind = &data.indices[ind];
 
             // pseudo squared distance, d_i = d_i + X_i^2
-            const float dst = w2 - 2 * prod(vsp, vind, vsz, w);
+            const double dst = w2 - 2 * prod(vsp, vind, vsz, w);
 
             if (!second)
             {
@@ -406,7 +435,7 @@ void Som::train(const CSR& data, size_t tmax,
     fill_n(w_coeff, m_height * m_width, 1.);
 
     double Qe = 0;
-    const size_t percent = tmax / 100;
+    const size_t percent = max<size_t>(1, tmax / 100);
 
     default_random_engine rng(time(NULL));
     uniform_int_distribution<size_t> uidist(0, data.nrows-1);

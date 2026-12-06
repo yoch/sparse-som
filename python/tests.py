@@ -168,7 +168,7 @@ def test_som_classifier_fit_and_predict(digits, cls):
     clf = SomClassifier(cls, 9, 11, d)
     clf.fit(digits.data[:1000], digits.target[:1000])
     y = clf.predict(digits.data[1000:], unkown=-1)
-    assert f1_score(y, digits.target[1000:], average='weighted') >= 0.85    #usually, this shouldn't fail
+    assert f1_score(digits.target[1000:], y, average='weighted') >= 0.85    #usually, this shouldn't fail
 
 @pytest.mark.filterwarnings('ignore:F-score') #UndefinedMetricWarning: F-score is ill-defined and being set to 0.0 in labels with no predicted samples.
 @pytest.mark.parametrize("cls", [Som, BSom])
@@ -176,7 +176,8 @@ def test_som_classifier_fit_predict(digits, cls):
     _, d = digits.data.shape
     clf = SomClassifier(cls, 9, 11, d)
     y = clf.fit_predict(digits.data, digits.target, unkown=-1)
-    assert f1_score(y, digits.target, average='weighted') >= 0.85    #usually, this shouldn't fail
+    # scored on the calibration data itself: this only checks fit_predict
+    assert f1_score(digits.target, y, average='weighted') >= 0.85    #usually, this shouldn't fail
 
 @pytest.mark.parametrize("cls", [Som, BSom])
 def test_som_classifier_get_precision(digits, cls):
@@ -219,3 +220,548 @@ def test_version_matches_metadata():
     from importlib.metadata import version
     import sparse_som
     assert sparse_som.__version__ == version('sparse_som')
+
+
+########################## references ##########################
+
+import gc
+import math
+import weakref
+
+from sparse_som import som as som_module
+
+ENGINES = [Som, BSom]
+TOPOLOGIES = [topology.CIRC, topology.RECT, topology.HEXA]
+
+
+def _dtype(cls):
+    return np.float64 if cls is Som else np.float32
+
+
+def _make(cls, codebook, topol=topology.RECT):
+    codebook = np.asarray(codebook, dtype=_dtype(cls))
+    som = cls(*codebook.shape, topol=topol)
+    som.codebook = codebook
+    return som
+
+
+def ref_grid_distance(topol, y, x, i, j):
+    """Independent implementation of the documented grid geometry."""
+    if topol == topology.HEXA:
+        # staggered rows: odd rows shifted half a cell to the right
+        xa, xb = x + 0.5 * (y % 2), j + 0.5 * (i % 2)
+        d2 = ((i - y) * math.sqrt(3) / 2) ** 2 + (xb - xa) ** 2
+        return math.sqrt(d2), d2
+    d2 = (i - y) ** 2 + (j - x) ** 2
+    if topol == topology.CIRC:
+        return math.sqrt(d2), d2
+    return max(abs(i - y), abs(j - x)), d2
+
+
+def ref_neighbors(topol, H, W, y, x):
+    return {(i, j) for i in range(H) for j in range(W)
+            if (i, j) != (y, x) and ref_grid_distance(topol, y, x, i, j)[0] <= 1 + 1e-9}
+
+
+def ref_umatrix(codebook, topol):
+    H, W = codebook.shape[:2]
+    umat = np.zeros((H, W))
+    for y in range(H):
+        for x in range(W):
+            nb = ref_neighbors(topol, H, W, y, x)
+            if nb:
+                umat[y, x] = np.mean([np.linalg.norm(codebook[y, x].astype(float) - codebook[i, j])
+                                      for i, j in nb])
+    return umat
+
+
+def ref_bmus(codebook, X):
+    flat = codebook.reshape(-1, codebook.shape[-1]).astype(float)
+    d2 = ((X[:, None, :] - flat[None, :, :]) ** 2).sum(axis=-1)
+    order = np.argsort(d2, axis=1, kind='stable')
+    return order[:, 0], order[:, 1], np.sqrt(d2[np.arange(len(X)), order[:, 0]])
+
+
+def ref_weight(d2, radius, std):
+    sigma = radius * std
+    if sigma <= 0:
+        return 1. if d2 == 0 else 0.
+    return math.exp(-d2 / (2 * sigma ** 2))
+
+
+def ref_batch_update(codebook, X, radius, std, topol):
+    """One batch update at `radius`, as documented."""
+    H, W, D = codebook.shape
+    bmus, _, _ = ref_bmus(codebook, X)
+    new = codebook.reshape(-1, D).astype(float).copy()
+    for k in range(H * W):
+        y, x = divmod(k, W)
+        num, den = np.zeros(D), 0.
+        for n, b in enumerate(bmus):
+            i, j = divmod(int(b), W)
+            dist, d2 = ref_grid_distance(topol, y, x, i, j)
+            if dist > radius + 1:
+                continue
+            h = ref_weight(d2, radius, std)
+            num += h * X[n]
+            den += h
+        if den > 0:
+            new[k] = num / den
+    return new.reshape(H, W, D)
+
+
+########################## U-matrix (#13) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('cb, expected', [
+    # 4 neighbors: each corner has one neighbor at distance 1 and one at 100
+    ([[[0], [100]], [[1], [101]]], [[50.5, 50.5], [50.5, 50.5]]),
+    ([[[0], [1]], [[100], [101]]], [[50.5, 50.5], [50.5, 50.5]]),   # transpose
+    ([[[0], [1], [3]]], [[1, 1.5, 2]]),                               # single row
+    ([[[0]], [[1]], [[3]]], [[1], [1.5], [2]]),                       # single column
+    ([[[7, 1]]], [[0]]),                                              # isolated cell
+])
+def test_umatrix_circ_explicit(cls, cb, expected):
+    som = _make(cls, cb, topology.CIRC)
+    umat = som.umatrix
+    assert isinstance(umat, np.ndarray)
+    np.testing.assert_allclose(umat, expected)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('shape', [(2, 2), (1, 4), (4, 1), (1, 1), (5, 6), (6, 5)])
+def test_umatrix_matches_neighbor_reference(cls, topol, shape):
+    rng = np.random.RandomState(sum(shape) + int(topol))
+    cb = rng.rand(*shape, 3).astype(_dtype(cls))
+    som = _make(cls, cb, topol)
+    np.testing.assert_allclose(som.umatrix, ref_umatrix(cb, topol), rtol=1e-6)
+
+
+def test_umatrix_rect_and_hexa_values():
+    cb = np.array([[[0], [100]], [[1], [101]]], dtype=float)
+    # RECT: the diagonal is a neighbor too
+    np.testing.assert_allclose(_make(Som, cb, topology.RECT).umatrix,
+                               [[(100 + 1 + 101) / 3, (100 + 1 + 99) / 3],
+                                [(1 + 100 + 99) / 3, (100 + 1 + 101) / 3]])
+    # HEXA: (0, 0) touches (1, 0) but not (1, 1); (1, 0) (odd row) touches (0, 0) and (0, 1)
+    np.testing.assert_allclose(_make(Som, cb, topology.HEXA).umatrix,
+                               [[(100 + 1) / 2, (100 + 99 + 1) / 3],
+                                [(1 + 99 + 100) / 3, (1 + 100) / 2]])
+
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('row', [0, 1, 2, 3])
+def test_umatrix_neighbors_follow_native_geometry(topol, row):
+    H, W, x = 4, 5, 2
+    expected = {(i, j) for i in range(H) for j in range(W) if (i, j) != (row, x)
+                and som_module._grid_distance(topol, row, x, i, j)[0] <= 1}
+    offsets = som_module._neighbor_offsets(topol, row)
+    got = {(row + dy, x + dx) for dy, dx in offsets
+           if 0 <= row + dy < H and 0 <= x + dx < W}
+    assert got == expected
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_umatrix_sees_horizontal_boundaries(cls, topol):
+    cb = np.zeros((3, 4, 2), dtype=_dtype(cls))
+    before = _make(cls, cb, topol).umatrix
+    cb[:, 2:, 0] = 10     # a vertical boundary between columns 1 and 2
+    after = _make(cls, cb, topol).umatrix
+    assert np.all(after[:, 1:3] > before[:, 1:3])
+
+
+########################## HEXA geometry (#14) ##########################
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_grid_distance_matches_reference_and_is_symmetric(topol):
+    H, W = 5, 6
+    for y in range(H):
+        for x in range(W):
+            for i in range(H):
+                for j in range(W):
+                    d, d2 = som_module._grid_distance(topol, y, x, i, j)
+                    rd, rd2 = ref_grid_distance(topol, y, x, i, j)
+                    assert d == pytest.approx(rd, abs=1e-12)
+                    assert d2 == pytest.approx(rd2, abs=1e-12)
+                    assert (d, d2) == som_module._grid_distance(topol, i, j, y, x)
+
+
+@pytest.mark.parametrize('y, x', [(2, 2), (2, 3), (1, 2), (3, 3)])   # both row parities
+def test_hexa_interior_has_six_unit_neighbors(y, x):
+    dists = sorted(som_module._grid_distance(topology.HEXA, y, x, i, j)[0]
+                   for i in range(6) for j in range(6) if (i, j) != (y, x))
+    assert dists[:6] == pytest.approx([1.0] * 6, abs=1e-12)
+    assert dists[6] > 1.5
+
+
+@pytest.mark.parametrize('y, x, count', [
+    (0, 0, 2), (0, 2, 4), (0, 4, 3),     # top row (even)
+    (1, 0, 5), (1, 4, 3),                # odd row: left edge, right edge
+    (2, 0, 3), (2, 4, 5),                # even row: left edge, right edge
+    (4, 0, 2), (4, 4, 3),                # bottom row (even)
+])
+def test_hexa_edge_neighbor_counts(y, x, count):
+    H, W = 5, 5
+    nb = [(i, j) for i in range(H) for j in range(W) if (i, j) != (y, x)
+          and som_module._grid_distance(topology.HEXA, y, x, i, j)[0] <= 1]
+    assert len(nb) == count
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('bmu, second, error', [
+    ((2, 2), (2, 1), 0), ((2, 2), (2, 3), 0),
+    ((2, 2), (1, 1), 0), ((2, 2), (1, 2), 0), ((2, 2), (3, 1), 0), ((2, 2), (3, 2), 0),
+    ((2, 2), (1, 3), 1), ((2, 2), (3, 3), 1), ((2, 2), (2, 4), 1), ((2, 2), (0, 2), 1),
+    ((1, 2), (0, 2), 0), ((1, 2), (0, 3), 0), ((1, 2), (2, 2), 0), ((1, 2), (2, 3), 0),
+    ((1, 2), (0, 1), 1), ((1, 2), (2, 1), 1),
+])
+def test_hexa_topographic_error_pairs(cls, bmu, second, error):
+    W = 5
+    som = cls(5, W, 1, topol=topology.HEXA)
+    b = np.array([bmu[0] * W + bmu[1]], dtype=np.uintp)
+    s = np.array([second[0] * W + second[1]], dtype=np.uintp)
+    assert som._topographic_error(b, s, 1) == error
+    assert som._topographic_error(s, b, 1) == error
+
+
+########################## batch schedule (#15) ##########################
+
+def _batch_fixture(topol=topology.RECT):
+    cb = np.array([[[0.0, 0.0], [1.0, 0.1]],
+                   [[0.1, 1.0], [0.9, 0.8]]], dtype=np.float32)
+    X = np.array([[0.1, 0.0], [0.9, 0.2], [0.0, 0.9], [1.0, 1.0], [0.8, 0.7]])
+    return cb, X
+
+
+@pytest.mark.parametrize('cool', [cooling.LINEAR, cooling.EXPONENTIAL])
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_bsom_one_epoch_uses_final_radius(cool, topol):
+    cb, X = _batch_fixture()
+    som = _make(BSom, cb, topol)
+    som.train(sp.csr_matrix(X, dtype=np.float32), epochs=1, r0=3, rN=0.7, std=0.5, cool=cool)
+    expected = ref_batch_update(cb, X, 0.7, 0.5, topol)
+    assert np.all(np.isfinite(som.codebook))
+    np.testing.assert_allclose(som.codebook, expected, rtol=1e-5, atol=1e-6)
+    bmus, _, _ = ref_bmus(som.codebook, X)
+    np.testing.assert_array_equal(som.bmus(sp.csr_matrix(X)),
+                                  np.column_stack(np.unravel_index(bmus, (2, 2))))
+
+
+@pytest.mark.parametrize('cool', [cooling.LINEAR, cooling.EXPONENTIAL])
+def test_bsom_two_epochs_use_both_endpoints(cool):
+    cb, X = _batch_fixture()
+    som = _make(BSom, cb)
+    som.train(sp.csr_matrix(X, dtype=np.float32), epochs=2, r0=3, rN=0.7, std=0.5, cool=cool)
+    expected = ref_batch_update(ref_batch_update(cb, X, 3, 0.5, topology.RECT), X, 0.7, 0.5, topology.RECT)
+    np.testing.assert_allclose(som.codebook, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_bsom_zero_epochs_is_noop():
+    cb, X = _batch_fixture()
+    som = _make(BSom, cb)
+    som.train(sp.csr_matrix(X, dtype=np.float32), epochs=0)
+    np.testing.assert_array_equal(som.codebook, cb)
+
+
+########################## zero radius (#16) ##########################
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+def test_bsom_zero_final_radius(topol):
+    # unit (0, 1) wins nothing: an empty cell keeps its prototype
+    cb = np.array([[[0.0, 0.0], [5.0, 5.0], [1.0, 0.0]]], dtype=np.float32)
+    X = np.array([[0.1, 0.1], [0.0, 0.2], [1.0, 0.1]])
+    som = _make(BSom, cb, topol)
+    som.train(sp.csr_matrix(X, dtype=np.float32), epochs=1, r0=2, rN=0)
+    np.testing.assert_allclose(som.codebook, [[[0.05, 0.15], [5, 5], [1.0, 0.1]]], rtol=1e-6)
+    np.testing.assert_allclose(som.codebook, ref_batch_update(cb, X, 0, 0.3, topol), rtol=1e-6)
+
+
+def test_bsom_zero_radius_multiple_epochs():
+    cb, X = _batch_fixture()
+    som = _make(BSom, cb)
+    som.train(sp.csr_matrix(X, dtype=np.float32), epochs=4, r0=2, rN=0)
+    assert np.all(np.isfinite(som.codebook))
+    som.bmus(sp.csr_matrix(X), qt_error=True)
+    assert np.isfinite(som.quantization_error)
+
+
+@pytest.mark.parametrize('topol', TOPOLOGIES)
+@pytest.mark.parametrize('alpha', [0.5, 1.0])
+def test_som_zero_radius_last_update(topol, alpha):
+    # a single sample: the last update (radius rN=0) only moves the winner
+    cb = np.array([[[0.0, 0.0], [2.0, 2.0]], [[4.0, 0.0], [3.0, 3.0]]])
+    som = _make(Som, cb, topol)
+    som.train(sp.csr_matrix([[1.0, 0.5]], dtype=np.float32), tmax=1, r0=2, rN=0, a0=alpha, aN=alpha)
+    expected = cb.copy()
+    expected[0, 0] += alpha * (np.array([1.0, 0.5]) - cb[0, 0])
+    np.testing.assert_allclose(som.codebook, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_som_zero_radius_isolated_winner_and_finite():
+    som = _make(Som, [[[0.0, 0.0]]])        # 1x1 map: the winner has no neighbor
+    X = sp.csr_matrix([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    som.train(X, tmax=50, r0=0, rN=0, a0=0.5, aN=0.01)
+    assert np.all(np.isfinite(som.codebook))
+    som2 = Som(3, 4, 2)
+    som2.train(X, tmax=200, rN=0)
+    assert np.all(np.isfinite(som2.codebook))
+    som2.bmus(X, qt_error=True)
+    assert np.isfinite(som2.quantization_error)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_exponential_cooling_rejects_zero_radius(cls):
+    som = cls(2, 2, 2)
+    cb = som.codebook.copy()
+    X = sp.csr_matrix(np.eye(2), dtype=np.float32)
+    with pytest.raises(ValueError, match='exponential'):
+        if cls is Som:
+            som.train(X, tmax=10, rN=0, rcool=cooling.EXPONENTIAL)
+        else:
+            som.train(X, epochs=2, rN=0, cool=cooling.EXPONENTIAL)
+    np.testing.assert_array_equal(som.codebook, cb)
+
+
+def test_som_exponential_alpha_rejects_zero():
+    with pytest.raises(ValueError, match='exponential'):
+        Som(2, 2, 2).train(sp.csr_matrix(np.eye(2)), tmax=10, aN=0, acool=cooling.EXPONENTIAL)
+
+
+########################## CSR canonicalization (#18) ##########################
+
+def _variants():
+    """Equivalent CSR representations of the same dense matrix."""
+    dense = np.array([[2.0, 0.0, 1.0], [0.0, 3.0, 0.0], [1.0, 1.0, 0.0]])
+    canonical = sp.csr_matrix(dense, dtype=np.float32)
+    # row 0: 1 + 1 at column 0, 0.5 + 0.5 at column 2
+    duplicate = sp.csr_matrix((np.array([1, 1, 0.5, 0.5, 3, 1, 1], dtype=np.float64),
+                               np.array([0, 0, 2, 2, 1, 0, 1]),
+                               np.array([0, 4, 5, 7])), shape=(3, 3))
+    unsorted = sp.csr_matrix((np.array([1, 2, 3, 1, 1], dtype=np.float32),
+                              np.array([2, 0, 1, 1, 0]),
+                              np.array([0, 2, 3, 5])), shape=(3, 3))
+    return dense, {'canonical': canonical, 'duplicate': duplicate, 'unsorted': unsorted,
+                   'csc': canonical.tocsc(), 'float64': sp.csr_matrix(dense)}
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('kind', ['canonical', 'duplicate', 'unsorted', 'csc', 'float64'])
+def test_equivalent_csr_inputs(cls, kind):
+    dense, variants = _variants()
+    X = variants[kind]
+    before = {name: getattr(X, name).copy() for name in ('data', 'indices', 'indptr')}
+    dtype = X.dtype
+    cb = np.array([[[3, 0, 0], [0, 3, 0]], [[1, 1, 0.5], [2, 0, 1]]], dtype=_dtype(cls))
+    som = _make(cls, cb)
+    bmus = som.bmus(X, qt_error=True)
+    rb, _, rd = ref_bmus(cb, dense)
+    np.testing.assert_array_equal(bmus, np.column_stack(np.unravel_index(rb, (2, 2))))
+    assert som.quantization_error == pytest.approx(rd.mean(), rel=1e-5)
+    np.testing.assert_allclose(som.activation_map(X).T.min(axis=1), rd, rtol=1e-5, atol=1e-6)
+    # the caller's matrix is untouched
+    assert X.dtype == dtype
+    for name, arr in before.items():
+        np.testing.assert_array_equal(getattr(X, name), arr)
+    # training does not modify it either
+    som.train(X, **({'tmax': 5} if cls is Som else {'epochs': 1}))
+    assert X.dtype == dtype
+    for name, arr in before.items():
+        np.testing.assert_array_equal(getattr(X, name), arr)
+
+
+def test_scalar_duplicate_contributions():
+    one = sp.csr_matrix(np.array([[2.0]], dtype=np.float32))
+    dup = sp.csr_matrix((np.array([1.0, 1.0], dtype=np.float32), np.array([0, 0]), np.array([0, 2])),
+                        shape=(1, 1))
+    for cls in ENGINES:
+        som = _make(cls, [[[3.0]]])
+        som.bmus(one, qt_error=True)
+        q1 = som.quantization_error
+        som.bmus(dup, qt_error=True)
+        assert q1 == pytest.approx(1.0) and som.quantization_error == pytest.approx(1.0)
+
+
+def test_working_csr_fast_path_and_copies():
+    _, variants = _variants()
+    X = variants['canonical']
+    assert som_module._working_csr(X, 3) is X
+    for kind in ('duplicate', 'unsorted', 'csc', 'float64'):
+        W = som_module._working_csr(variants[kind], 3)
+        assert W is not variants[kind]
+        assert W.dtype == np.float32 and W.indices.dtype == np.int32 and W.indptr.dtype == np.int32
+        assert W.has_canonical_format
+    with pytest.raises(TypeError):
+        som_module._working_csr(np.ones((2, 3)), 3)
+
+
+########################## dimension checks (#19) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('ncols', [3, 5, 6])
+def test_dimension_mismatch(cls, ncols):
+    som = cls(2, 2, 4)
+    cb = som.codebook.copy()
+    X = sp.random(5, ncols, density=0.5, format='csr', dtype='f', random_state=0)
+    if ncols > 4:
+        X = sp.hstack([X[:, :4], sp.csr_matrix((5, ncols - 4), dtype='f')], format='csr')  # unused trailing columns
+    data = X.data.copy()
+    msg = r'%d features .* expects 4' % ncols
+    with pytest.raises(ValueError, match=msg):
+        som.train(X)
+    with pytest.raises(ValueError, match=msg):
+        som.bmus(X)
+    with pytest.raises(ValueError, match=msg):
+        som.activation_map(X)
+    np.testing.assert_array_equal(som.codebook, cb)
+    np.testing.assert_array_equal(X.data, data)
+    clf = SomClassifier(cls, 2, 2, 4)
+    with pytest.raises(ValueError, match=msg):
+        clf.fit(X, list(range(5)))
+    assert clf.classifier is None
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_classifier_predict_dimension_mismatch(cls):
+    X = sp.random(8, 4, density=0.5, format='csr', dtype='f', random_state=0)
+    clf = SomClassifier(cls, 2, 2)
+    clf.fit(X, [0, 1] * 4)
+    with pytest.raises(ValueError, match='5 features'):
+        clf.predict(sp.csr_matrix((3, 5), dtype='f'))
+    assert clf.predict(X).shape == (8,)
+
+
+########################## codebook ownership (#20) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_codebook_view_keeps_model_alive(cls):
+    som = cls(3, 4, 5)
+    ref = weakref.ref(som)
+    cb = som.codebook
+    assert cb.base is som
+    cb[0, 0, 0] = 42
+    assert som.codebook[0, 0, 0] == 42          # write-through
+    som.codebook[1, 2, 3] = 7
+    assert cb[1, 2, 3] == 7
+    row = cb[1]                                 # a slice keeps the owner too
+    expected = row.copy()
+    del som, cb
+    gc.collect()
+    assert ref() is not None
+    for _ in range(50):                         # churn allocations
+        cls(3, 4, 5).codebook[...] = 0
+    np.testing.assert_array_equal(row, expected)
+    del row
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_codebook_setter(cls):
+    som = cls(2, 3, 4)
+    with pytest.raises(ValueError):
+        som.codebook = np.zeros((3, 2, 4))
+    arr = np.arange(24.).reshape(2, 3, 4)
+    som.codebook = arr[:, :, :]
+    som.codebook = np.asfortranarray(arr)
+    np.testing.assert_array_equal(som.codebook, arr)
+    assert som.codebook.dtype == _dtype(cls)
+
+
+########################## online BMU precision (#22) ##########################
+
+def test_som_bmus_double_precision():
+    som = _make(Som, [[[1.0001], [1.0]]])
+    X = sp.csr_matrix([[1.0]], dtype=np.float32)
+    bmus, seconds, dsts = som._bmus_and_seconds(X)
+    assert bmus[0] == 1 and seconds[0] == 0
+    assert np.sqrt(dsts[0]) == pytest.approx(0.0, abs=1e-6)
+    np.testing.assert_array_equal(som.bmus(X), [[0, 1]])
+
+
+def test_som_bmus_close_matches_against_reference():
+    cb = np.array([[[1.0002, 0.5], [1.0, 0.5001], [1.0001, 0.4999], [0.9998, 0.5]]])
+    X = np.array([[1.0, 0.5], [1.0002, 0.5], [0.9998, 0.5]], dtype=np.float32)
+    som = _make(Som, cb)
+    bmus, seconds, dsts = som._bmus_and_seconds(sp.csr_matrix(X))
+    rb, rs, rd = ref_bmus(cb, X.astype(float))
+    np.testing.assert_array_equal(bmus, rb)
+    np.testing.assert_array_equal(seconds, rs)
+    np.testing.assert_allclose(np.sqrt(dsts), rd, atol=1e-6)
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_bmus_exact_tie_keeps_lowest_index(cls):
+    som = _make(cls, [[[3.0], [1.0], [1.0], [0.0]]])
+    bmus, seconds, _ = som._bmus_and_seconds(sp.csr_matrix([[1.0]], dtype=np.float32))
+    assert bmus[0] == 1 and seconds[0] == 2
+
+
+########################## classifier calibration (#23) ##########################
+
+def _labels_iter(n):
+    return (i % 2 for i in range(n))
+
+
+@pytest.mark.parametrize('labels', [[0, 1, 0], list(range(12)), _labels_iter(3), _labels_iter(12)])
+def test_classifier_requires_one_label_per_row(labels):
+    X = sp.random(10, 4, density=0.5, format='csr', dtype='f', random_state=0)
+    clf = SomClassifier(BSom, 2, 2)
+    with pytest.raises(ValueError, match='labels for 10 samples'):
+        clf.fit(X, labels)
+    assert clf.classifier is None
+
+
+def test_classifier_accepts_iterable_labels():
+    X = sp.random(10, 4, density=0.5, format='csr', dtype='f', random_state=0)
+    clf = SomClassifier(BSom, 2, 2)
+    clf.fit(X, _labels_iter(10))
+    assert clf.histogram().sum() == 10
+
+
+def test_classifier_held_out_deterministic():
+    # 1x3 map with fixed prototypes 0, 5, 10 (no training: epochs=0)
+    clf = SomClassifier(BSom, 1, 3, 1)
+    clf.som.codebook = np.array([[[0.0], [5.0], [10.0]]])
+    X_train = sp.csr_matrix(np.array([[0], [0.2], [1], [5], [6], [4]], dtype=np.float32))
+    y_train = [0, 0, 1, 1, 1, 1]
+    clf.fit(X_train, y_train, epochs=0)
+    np.testing.assert_allclose(clf.som.codebook.ravel(), [0, 5, 10])
+    # per-unit calibration purity; unit (0, 2) won no calibration sample
+    np.testing.assert_allclose(clf.get_precision(), [[2 / 3, 1, 0]])
+
+    X_test = sp.csr_matrix(np.array([[0], [0.5], [1], [1.2], [0.1], [2.0], [5], [9.5]], dtype=np.float32))
+    y_true = np.array([0, 0, 0, 1, 0, 0, 1, 1])
+    y_pred = clf.predict(X_test, unkown=-1)
+    np.testing.assert_array_equal(y_pred, [0, 0, 0, 0, 0, 0, 1, -1])
+
+    score = f1_score(y_true, y_pred, average='weighted', zero_division=0)
+    # class 0: P=5/6, R=1 -> F1=10/11 (support 5); class 1: P=1, R=1/3 -> F1=1/2 (support 3)
+    assert score == pytest.approx((5 * 10 / 11 + 3 * 0.5) / 8)
+    # imbalanced: the supports come from y_true, so reversing the arguments changes the metric
+    reversed_score = f1_score(y_pred, y_true, average='weighted', zero_division=0)
+    assert reversed_score != pytest.approx(score)
+
+
+########################## activation map layout (#24) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_activation_map_layout(cls, sklearn, monkeypatch):
+    if not sklearn:
+        monkeypatch.setattr(som_module, 'HAS_SKLEARN', False)
+    rng = np.random.RandomState(1)
+    H, W, D, N = 2, 3, 5, 4
+    cb = rng.rand(H, W, D).astype(_dtype(cls))
+    X = sp.random(N, D, density=0.6, format='csr', dtype='f', random_state=2)
+    act = _make(cls, cb).activation_map(X)
+    assert act.shape == (H * W, N)
+    dense = X.toarray()
+    for k in range(H * W):
+        y, x = np.unravel_index(k, (H, W))
+        assert (y, x) == (k // W, k % W)
+        for n in range(N):
+            expected = np.linalg.norm(cb[y, x].astype(float) - dense[n])
+            assert act[k, n] == pytest.approx(expected, rel=1e-5, abs=1e-6)
+    np.testing.assert_allclose(act.reshape(H, W, N)[1, 2], act[1 * W + 2])

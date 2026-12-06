@@ -1,4 +1,5 @@
 BUILDDIR=../build
+CXX?=g++
 
 all: mk-som mk-bsom
 
@@ -14,6 +15,12 @@ mk-bsom: build
 debug: build
 	make -C som/ debug
 	make -C bsom/ debug
+
+# native tests (tiny IO buffer, so that codebooks span several blocks)
+test: build
+	$(CXX) --std=c++11 -Wall -Wextra -Wno-unknown-pragmas -O1 -DSOM_IO_BUFSIZE=4 \
+		tests/test_native.cpp data.cpp som.cpp bsom.cpp -o $(BUILDDIR)/test-native
+	cd $(BUILDDIR) && ./test-native
 
 clean:
 	make -C som/ clean
