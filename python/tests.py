@@ -1061,7 +1061,7 @@ def test_toroidal_property_and_umatrix(cls, topol):
 
 @pytest.mark.parametrize('cls', ENGINES)
 def test_toroidal_hexa_rejects_odd_height(cls):
-    with pytest.raises(ValueError, match='even number of rows'):
+    with pytest.raises(ValueError, match='even number of rows .*got 5'):
         cls(5, 6, 4, topol=topology.HEXA, toroidal=True)
     assert cls(1, 4, 4, topol=topology.HEXA, toroidal=True).toroidal is True
 
@@ -1088,3 +1088,8 @@ def test_toroidal_grid_distance_matches_reference(topol):
                     rd, rd2 = ref_toroidal_grid_distance(topol, H, W, y, x, i, j)
                     assert d == pytest.approx(rd, abs=1e-12)
                     assert d2 == pytest.approx(rd2, abs=1e-12)
+
+
+def test_toroidal_grid_distance_needs_grid_size():
+    with pytest.raises(ValueError, match='grid size'):
+        som_module._grid_distance(topology.RECT, 0, 0, 2, 3, True)

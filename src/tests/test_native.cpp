@@ -370,7 +370,7 @@ static void test_toroidal_som_behavior()
     // odd-height toroidal HEXA is rejected
     string err;
     try { SOM bad(5, 6, 2, som::HEXA, 0, 0, true); }
-    catch (const string& e) { err = e; }
+    catch (const std::invalid_argument& e) { err = e.what(); }
     CHECK(err.find("even number of rows") != string::npos);
 
     // 1-row toroidal HEXA is allowed

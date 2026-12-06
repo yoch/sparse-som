@@ -1,5 +1,7 @@
 #include "som.h"
 
+#include <stdexcept>
+
 #include <random>
 #include <ctime>
 #include <cassert>
@@ -39,7 +41,8 @@ BSom::BSom(size_t h, size_t w, size_t d, topology topo, int verbose, long long s
     m_rng(make_seed(seed))
 {
     if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
-        throw string("toroidal HEXA topology requires an even number of rows (or 1)");
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
     setTopology(topo);
 
     codebook = new float[h*w*d];
@@ -81,7 +84,8 @@ BSom::BSom(const std::string& filename, topology topo, int verbose, long long se
     m_width = w;
     m_dim = d;
     if (m_toroidal && m_topo == HEXA && m_height > 1 && (m_height & 1))
-        throw string("toroidal HEXA topology requires an even number of rows (or 1)");
+        throw invalid_argument("toroidal HEXA topology requires an even number of rows (or 1), got "
+                               + to_string(m_height));
 
     if (m_width > SIZE_MAX / m_height || m_dim > SIZE_MAX / sizeof(float) / (m_height * m_width))
         throw "codebook too large in " + filename;

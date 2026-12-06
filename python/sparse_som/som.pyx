@@ -148,10 +148,13 @@ def _grid_distance(topol, int y, int x, int i, int j, bool toroidal=False, int h
     """\
     Distance between units (y, x) and (i, j) on the map grid, as used by the
     training cutoff and the topographic error, and the squared distance used
-    by the Gaussian neighborhood weight: ``(dist, d2)``.
+    by the Gaussian neighborhood weight: ``(dist, d2)``. On a toroidal grid,
+    `h` and `w` are the grid height and width.
     """
     cdef double d2 = 0
     cdef double d
+    if toroidal and (h <= 0 or w <= 0):
+        raise ValueError("a toroidal grid distance needs the grid size, got %dx%d" % (h, w))
     if toroidal:
         if topol == topology.CIRC:
             d = c_eucdist_toroidal(y, x, i, j, h, w, d2)
@@ -337,6 +340,10 @@ cdef class BSom:
         when sampled by :meth:`init_from_data`),
         for reproducible results; `None` (default) draws a fresh seed
     :type seed: int or None
+    :param toroidal: wrap the grid around its edges (see :ref:`toroidal`);
+        a toroidal HEXA map needs an even number of rows, or a single row
+        (`ValueError` otherwise)
+    :type toroidal: bool
     """
 
     cdef _BSom * c_som
@@ -344,8 +351,6 @@ cdef class BSom:
     cdef object __weakref__
 
     def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None, bool toroidal=False):
-        if toroidal and topol == topology.HEXA and h > 1 and (h & 1):
-            raise ValueError("toroidal HEXA topology requires an even number of rows (or 1), got %d" % h)
         self.c_som = new _BSom(h, w, d, topol, verbose, _seed(seed), toroidal)
 
     def __dealloc__(self):
@@ -503,6 +508,7 @@ cdef class BSom:
 
     @property
     def toroidal(self):
+        """Whether the grid wraps around its edges (see :ref:`toroidal`)."""
         return self.c_som.isToroidal()
 
     @property
@@ -535,7 +541,8 @@ cdef class BSom:
         The U-matrix: for each unit, the mean Euclidean distance between its
         prototype and the prototypes of its grid neighbors, as defined by the
         map topology (see :ref:`topologies`): 4 neighbors for CIRC, 8 for
-        RECT, 6 for HEXA, fewer on the edges. A map with a single unit gives 0.
+        RECT, 6 for HEXA, fewer on the edges of a planar map (a toroidal map has
+        no edges, see :ref:`toroidal`). A map with a single unit gives 0.
 
         :returns: the network U-matrix, with shape ``(nrows, ncols)``.
         :rtype: 2D :class:`numpy.ndarray`
@@ -593,6 +600,10 @@ cdef class Som:
         :meth:`init_from_data`, and order of the training samples),
         for reproducible results; `None` (default) draws a fresh seed
     :type seed: int or None
+    :param toroidal: wrap the grid around its edges (see :ref:`toroidal`);
+        a toroidal HEXA map needs an even number of rows, or a single row
+        (`ValueError` otherwise)
+    :type toroidal: bool
     """
 
     cdef _Som * c_som
@@ -600,8 +611,6 @@ cdef class Som:
     cdef object __weakref__
 
     def __cinit__(self, size_t h, size_t w, size_t d, topology topol=topology.RECT, int verbose=0, seed=None, bool toroidal=False):
-        if toroidal and topol == topology.HEXA and h > 1 and (h & 1):
-            raise ValueError("toroidal HEXA topology requires an even number of rows (or 1), got %d" % h)
         self.c_som = new _Som(h, w, d, topol, verbose, _seed(seed), toroidal)
 
     def __dealloc__(self):
@@ -771,6 +780,7 @@ cdef class Som:
 
     @property
     def toroidal(self):
+        """Whether the grid wraps around its edges (see :ref:`toroidal`)."""
         return self.c_som.isToroidal()
 
     @property
@@ -803,7 +813,8 @@ cdef class Som:
         The U-matrix: for each unit, the mean Euclidean distance between its
         prototype and the prototypes of its grid neighbors, as defined by the
         map topology (see :ref:`topologies`): 4 neighbors for CIRC, 8 for
-        RECT, 6 for HEXA, fewer on the edges. A map with a single unit gives 0.
+        RECT, 6 for HEXA, fewer on the edges of a planar map (a toroidal map has
+        no edges, see :ref:`toroidal`). A map with a single unit gives 0.
 
         :returns: the network U-matrix, with shape ``(nrows, ncols)``.
         :rtype: 2D :class:`numpy.ndarray`
