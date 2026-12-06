@@ -123,6 +123,37 @@ with linear cooling; exponential cooling requires ``r0 > 0`` and ``rN > 0``
 (and ``a0 > 0``, ``aN > 0`` for the online learning rate).
 
 
+.. _initialization:
+
+Initialization and reproducibility
+----------------------------------
+
+By default, a new map draws its prototypes uniformly in ``[0, 1)``. A map
+can instead start from training observations:
+:meth:`~sparse_som.Som.init_from_data` (or ``train(..., init='sample')``,
+or ``-I`` on the command line) copies ``nrows * ncols`` distinct rows of the
+data, drawn uniformly and placed at random on the grid. With fewer rows than
+units, every row is used once and the remaining units get rows drawn with
+replacement. Distinct rows are not necessarily distinct vectors, and
+identical prototypes make the best matching unit search a little slower
+(every sample has tied candidates).
+
+On high-dimensional sparse data, uniform prototypes are all far from the data
+and one unit wins every sample at first. Sampled prototypes avoid that
+collapse: on ``news20.scale`` (5 seeds), a batch map labels held-out
+documents more accurately after the same training (about +7 points with an
+8x8 map, +9 points with 15x20), with a similar topographic error. The online
+map gains less.
+
+The ``seed`` argument (``-S`` on the command line) seeds the map's random
+generator, which draws the initial codebook, the sampled rows and, for the
+online :class:`~sparse_som.Som`, the order of the training samples. With
+the same seed, data and parameters, a given build gives the same codebook
+whatever the number of OpenMP threads. Builds with different C++ standard
+libraries (e.g. libstdc++, libc++, MSVC) may give different codebooks: their
+random distributions differ.
+
+
 .. _precision:
 
 Numerical precision
@@ -142,7 +173,12 @@ distance of 1 cannot be told from 0.
 * :meth:`~sparse_som.Som.bmus` ranks the units with that identity in float64,
   then ranks again, with a direct distance, the units closer than its error
   bound. The quantization error is that direct distance (an exact match
-  gives 0).
+  gives 0). The direct distance sums ``(x_j - w_j)^2`` over the nonzero
+  columns of the sample, plus the prototype mass outside them, taken as
+  ``|w|^2`` minus the squares on those columns; when that difference could
+  lose more than ``2^-26`` of its value (most of the prototype mass on the
+  sample's columns), the mass outside is summed directly, which costs one
+  pass over the prototype.
 * :meth:`~sparse_som.Som.activation_map` computes the identity in float64,
   then gives the same direct distance to the closest unit of each sample and
   to the units within the error bound of it. It works on the data in their

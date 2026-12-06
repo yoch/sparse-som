@@ -5,6 +5,7 @@
 #include "data.h"
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <cfloat>
 #include <cmath>
@@ -182,16 +183,55 @@ inline unsigned long long make_seed(long long seed)
 
 
 /*
- * Squared distance between the sparse row (vsp, vind, vsz), with sorted
- * distinct indices, and the dense prototype w, whose squared norm is w2:
+ * Sum of the squares of the dim values of w outside the columns vind[0..vsz)
+ * of a sparse row, summed directly.
+ */
+template<class T>
+inline double offsupport_sqsum(const int * const vind, const size_t vsz,
+                               const T * const w, const size_t dim)
+{
+    const int * cols = vind;
+    std::vector<int> sorted;
+    if (!std::is_sorted(vind, vind + vsz))
+    {
+        sorted.assign(vind, vind + vsz);
+        std::sort(sorted.begin(), sorted.end());
+        cols = sorted.data();
+    }
+    double off = 0.;
+    size_t t = 0;
+    for (size_t j=0; j < dim; ++j)
+    {
+        while (t < vsz && (size_t) cols[t] < j)
+            ++t;
+        if (t < vsz && (size_t) cols[t] == j)
+            continue;
+        off += (double) w[j] * w[j];
+    }
+    return off;
+}
+
+/*
+ * Squared distance between the sparse row (vsp, vind, vsz), with distinct
+ * indices, and the dense prototype w of dim values, whose squared norm is w2:
  * the sum over the row's columns of (x_j - w_j)^2, plus the prototype mass
- * outside them (w2 minus the squares of w on the row's columns). Unlike
- * w2 - 2 x.w + x2, it cancels no large terms on the row's columns: an exact
- * match gives 0 whatever the norms.
+ * outside them. Unlike w2 - 2 x.w + x2, it cancels no large terms on the
+ * row's columns: an exact match gives 0 whatever the norms.
+ *
+ * The mass outside the row's columns is w2 minus the squares of w on them,
+ * which keeps the cost proportional to the row's nonzeros. That difference
+ * is within E = (dim + vsz + 1) eps w2 of the exact mass (w2 and the squares
+ * on the row's columns are sums of dim and vsz squares), and cancels in turn
+ * when most of the prototype mass lies on the row's columns: with
+ * w = (1e8, 1) and x = (1e8, 0), it gives 0 instead of 1. When it is below
+ * 2^26 E, the mass is summed directly, in dim operations; otherwise its
+ * relative error is at most 2^-26, finer than the float32 data. In particular,
+ * an exact match still gives 0, and a prototype off the row's columns by a
+ * tiny amount gives that amount.
  */
 template<class T>
 inline double sparse_sqdist(const float * const vsp, const int * const vind, const size_t vsz,
-                            const T * const w, const double w2)
+                            const T * const w, const double w2, const size_t dim)
 {
     double nz = 0., wnz = 0.;
     for (size_t j=0; j < vsz; ++j)
@@ -201,7 +241,10 @@ inline double sparse_sqdist(const float * const vsp, const int * const vind, con
         nz += e * e;
         wnz += wj * wj;
     }
-    return nz + std::max(0., w2 - wnz);
+    const double off = w2 - wnz;
+    // 2^26 E; a zero prototype (w2 == 0) has no mass to sum
+    const double bound = 67108864. * (dim + vsz + 1) * DBL_EPSILON * w2;
+    return nz + (off >= bound ? off : offsupport_sqsum(vind, vsz, w, dim));
 }
 
 
@@ -297,7 +340,7 @@ void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, c
             size_t k1 = 0, k2 = 0;
             for (size_t k=0; k < nunits; ++k)
             {
-                const double d = sparse_sqdist(vsp, vind, vsz, codebook + k * dim, w2[k]);
+                const double d = sparse_sqdist(vsp, vind, vsz, codebook + k * dim, w2[k], dim);
                 if (d < d1)
                 {
                     d2 = d1; k2 = k1;
@@ -312,7 +355,7 @@ void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, c
             b2[i] = k2;
         }
         else
-            d1 = sparse_sqdist(vsp, vind, vsz, codebook + bmus[i] * dim, w2[bmus[i]]);
+            d1 = sparse_sqdist(vsp, vind, vsz, codebook + bmus[i] * dim, w2[bmus[i]], dim);
 
         dsts[i] = (D) (correct ? d1 : d1 - x2);
         if (second)
@@ -320,6 +363,69 @@ void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, c
     }
 }
 
+/*
+ * Initialize a codebook of `nunits` prototypes of dimension `dim` by sampling
+ * observations from `data` using `rng`.
+ * When `nunits <= data.nrows`, `nunits` distinct rows are chosen uniformly
+ * without replacement (Floyd's algorithm) and randomly placed on the grid.
+ * When `nunits > data.nrows`, all rows are used once and remaining units are
+ * sampled uniformly with replacement.
+ */
+template<class T>
+void init_codebook_from_data(const CSR& data, T * const codebook,
+                             const size_t nunits, const size_t dim,
+                             std::mt19937_64& rng)
+{
+    if (data.nrows <= 0)
+        throw std::string("cannot initialize codebook from an empty dataset");
+
+    std::vector<int> chosen;
+    chosen.reserve(nunits);
+
+    if (nunits <= (size_t)data.nrows)
+    {
+        std::unordered_set<int> seen;
+        seen.reserve(nunits * 2 + 1);
+        for (int i = data.nrows - (int)nunits; i < data.nrows; ++i)
+        {
+            std::uniform_int_distribution<int> dist(0, i);
+            int t = dist(rng);
+            if (!seen.insert(t).second)
+            {
+                seen.insert(i);
+                chosen.push_back(i);
+            }
+            else
+            {
+                chosen.push_back(t);
+            }
+        }
+    }
+    else
+    {
+        for (int i = 0; i < data.nrows; ++i)
+            chosen.push_back(i);
+        std::uniform_int_distribution<int> dist(0, data.nrows - 1);
+        for (size_t k = (size_t)data.nrows; k < nunits; ++k)
+            chosen.push_back(dist(rng));
+    }
+
+    // Uniformly permute placement on the 2D grid (portable Fisher-Yates)
+    for (size_t i = nunits; i > 1; --i)
+    {
+        std::uniform_int_distribution<size_t> dist(0, i - 1);
+        std::swap(chosen[i - 1], chosen[dist(rng)]);
+    }
+
+    std::fill_n(codebook, nunits * dim, T(0));
+    for (size_t k = 0; k < nunits; ++k)
+    {
+        const int r = chosen[k];
+        T * const w = codebook + k * dim;
+        for (int p = data.indptr[r]; p < data.indptr[r + 1]; ++p)
+            w[data.indices[p]] = (T)data.data[p];
+    }
+}
 
 namespace som {
 
@@ -345,6 +451,8 @@ public:
     Som(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
     Som(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~Som();
+
+    void initFromData(const CSR& data);
 
     void train(const CSR&, size_t tmax,
                double r0, double a0, double rN=FLT_MIN, double aN=FLT_MIN,
@@ -404,6 +512,8 @@ public:
     BSom(size_t, size_t, size_t, topology=RECT, int=0, long long seed=-1);
     BSom(const std::string& filename, topology=RECT, int=0, long long seed=-1);
     ~BSom();
+
+    void initFromData(const CSR& data);
 
     void train(const CSR&, size_t tcoef,
                float r0, float rN=0.f, float stdCoef=0.3, cooling rc=LINEAR);

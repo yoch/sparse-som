@@ -984,6 +984,29 @@ def test_activation_map_empty_input():
     assert som.activation_map(sp.csr_matrix((0, 4), dtype='f')).shape == (6, 0)
 
 
+# the prototype mass outside the row's columns, w2 minus the squares on them,
+# cancels when most of the mass is on the row's columns: (big, step) vs (big, 0)
+OFF_SUPPORT_CASES = [(1e8, 1.0), (1.0, 2.0 ** -28)]
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', OFF_SUPPORT_CASES)
+def test_off_support_mass_ranks_exact_match_first(cls, big, step):
+    som = _make(cls, [[[big, step], [big, 0.0]]])
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    np.testing.assert_array_equal(som.bmus(X, qt_error=True), [[0, 1]])
+    assert som.quantization_error == 0.0
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('big,step', OFF_SUPPORT_CASES)
+def test_off_support_mass_in_quantization_error(cls, big, step):
+    som = _make(cls, [[[big, step]]])
+    X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
+    som.bmus(X, qt_error=True)
+    assert som.quantization_error == step
+
+
 def test_umatrix_bounded_memory():
     import tracemalloc
     som = BSom(24, 24, 4096, seed=0)
@@ -1036,3 +1059,58 @@ def test_activation_map_off_support_mass(cls, big, step, sklearn, monkeypatch):
     som.codebook = np.array([[[big, step], [big, 0.0]]])
     X = sp.csr_matrix(np.array([[big, 0.0]], dtype=np.float32))
     np.testing.assert_array_equal(som.activation_map(X).ravel(), [step, 0.0])
+
+
+########################## data-based initialization (#27) ##########################
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_init_from_data_distinct_and_reproducible(cls):
+    X = sp.csr_matrix(np.array([
+        [1.0, 0.0, 2.0, 0.0],
+        [0.0, 3.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0, 5.0],
+        [0.0, 0.0, 6.0, 0.0],
+    ], dtype=np.float32))
+    a = cls(2, 2, 4, seed=123)
+    b = cls(2, 2, 4, seed=123)
+    a.init_from_data(X)
+    b.init_from_data(X)
+    np.testing.assert_array_equal(a.codebook, b.codebook)
+    # Every row of X appears exactly once among the 4 prototypes
+    rows = {tuple(r) for r in X.toarray().astype(_dtype(cls))}
+    protos = {tuple(p) for p in a.codebook.reshape(-1, 4)}
+    assert protos == rows
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_init_from_data_more_units_than_samples(cls):
+    X = sp.csr_matrix(np.eye(3, dtype=np.float32))
+    som = cls(2, 3, 3, seed=7)
+    som.init_from_data(X)
+    rows = {tuple(r) for r in X.toarray().astype(_dtype(cls))}
+    protos = [tuple(p) for p in som.codebook.reshape(-1, 3)]
+    assert set(protos) == rows
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_train_init_sample_option(cls):
+    X = sp.random(40, 8, density=0.4, format='csr', dtype='f', random_state=0)
+    a = cls(2, 3, 8, seed=11)
+    b = cls(2, 3, 8, seed=11)
+    a.init_from_data(X)
+    if cls is Som:
+        a.train(X, tmax=50)
+        b.train(X, tmax=50, init='sample')
+    else:
+        a.train(X, epochs=3)
+        b.train(X, epochs=3, init='sample')
+    np.testing.assert_array_equal(a.codebook, b.codebook)
+    with pytest.raises(ValueError, match='init'):
+        b.train(X, **({'tmax': 1, 'init': 'invalid'} if cls is Som else {'epochs': 1, 'init': 'invalid'}))
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_init_from_data_empty_rejected(cls):
+    empty = sp.csr_matrix((0, 4), dtype=np.float32)
+    with pytest.raises(ValueError, match='empty'):
+        cls(2, 2, 4, seed=0).init_from_data(empty)
