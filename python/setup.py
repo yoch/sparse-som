@@ -52,14 +52,16 @@ def _openmp_candidates():
 OPENMP_TEST = """\
 #include <omp.h>
 #include <vector>
-int main() { std::vector<int> v(omp_get_max_threads()); return v.empty() ? 1 : 0; }
+int sparse_som_omp_probe() { std::vector<int> v(omp_get_max_threads()); return v.empty() ? 1 : 0; }
 """
 
 
 def _check_flags(compiler, cflags, ldflags):
     """\
-    Whether `compiler` compiles and links a C++ OpenMP program with these
-    flags, with the same C++ compiler and linker as the extension.
+    Whether `compiler` compiles and links a C++ OpenMP module with these
+    flags, with the same C++ compiler and linker as the extension: a shared
+    object, as an executable link may target other architectures (universal2
+    CFLAGS on macOS) than the extension link does.
     """
     from setuptools.errors import CompileError, LinkError
     tmp = tempfile.mkdtemp()
@@ -68,8 +70,8 @@ def _check_flags(compiler, cflags, ldflags):
         with open(src, 'w') as f:
             f.write(OPENMP_TEST)
         objs = compiler.compile([src], output_dir=tmp, extra_postargs=['-std=c++11'] + cflags)
-        compiler.link_executable(objs, 'omp_test', output_dir=tmp, extra_postargs=ldflags,
-                                 target_lang='c++')
+        compiler.link_shared_object(objs, os.path.join(tmp, 'omp_test.so'),
+                                    extra_postargs=ldflags, target_lang='c++')
         return True
     except (CompileError, LinkError, OSError):
         return False
