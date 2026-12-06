@@ -107,6 +107,32 @@ Units on the edges of the map have fewer neighbors; a map with a single unit
 has none (its U-matrix value is 0).
 
 
+.. _toroidal:
+
+Toroidal maps
+-------------
+
+With ``toroidal=True`` (``-W`` on the command line), the grid wraps around
+its edges: the last row is next to the first one, and the last column next
+to the first one. Along each axis, the offset between two units is the
+shorter of the direct and the wrapped one, and the topology distance above
+is computed from those offsets. Every unit then has the same number of
+neighbors, for training, the topographic error and the U-matrix; on very
+small grids (one or two rows or columns), a neighbor reached both directly
+and around the edge counts once.
+
+HEXA rows are staggered, so a toroidal HEXA map needs an even number of rows
+(or a single row): with an odd number, the last row would have the same
+offset as the first one, and the alternation of offsets would break across
+the wrapped edge.
+
+No unit is farther than about half the map along an axis: on the command
+line, the default initial radius of a toroidal map is ``max(x, y) / 2`` (at
+least 1) instead of ``(x + y) / 2``. The codebook files do not store the
+topology: give ``-W`` (and ``-n``) again when loading a toroidal codebook
+with ``-l``.
+
+
 .. _neighborhood:
 
 Neighborhood

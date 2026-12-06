@@ -31,8 +31,11 @@ static void usage(const char* name)
         << "\t[ -o|O cb ]      output codebook to filename (o:binary, O:text)" << endl
         << "\t[ -c|C cl ]      output classification (c:without counts, C:with counts)" << endl
         << "\t[ -n neig ]      neighborhood topology: 4=circ, 6=hexa, 8=rect (default 8)" << endl
+        << "\t[ -W ]           toroidal (wrap-around) grid; not stored in the codebook:" << endl
+        << "\t                 give it again with -l (hexa needs an even nrows)" << endl
         << "\t[ -t n | -T e ]  number of training iterations or epochs (epoch = nrows)" << endl
-        << "\t[ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5)" << endl
+        << "\t[ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5;" << endl
+        << "\t                 toroidal: r=max(x,y)/2, at least 1)" << endl
         << "\t[ -a a0 -A aN ]  learning rate at start and end (default a=0.5, A=1.e-37)" << endl
         << "\t[ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)" << endl
         << "\t[ -h aCool ]     alpha cooling: 0=linear, 1=exponential (default 0)" << endl
@@ -51,14 +54,14 @@ static int run(int argc, char *argv[])
     som::cooling acool=som::LINEAR, rcool=som::LINEAR;
     string filename, codebookfile, classfile, loadfile;
     char outType=0, classType=0;
-    bool normalize = false, zerobased = true, load=false, sample_init=false;
+    bool normalize = false, zerobased = true, load=false, sample_init=false, toroidal=false;
     long long seed = -1;
     int verbose=0;
     double wtime=0;
 
     // Pase command line arguments
     int opt;
-    while ((opt = getopt(argc, argv, "i:o:O:l:C:c:x:y:d:t:T:r:R:a:A:s:n:h:H:NuIS:v")) != -1)
+    while ((opt = getopt(argc, argv, "i:o:O:l:C:c:x:y:d:t:T:r:R:a:A:s:n:h:H:NuIS:Wv")) != -1)
     {
         switch (opt) {
         case 'i':   // infile
@@ -151,6 +154,9 @@ static int run(int argc, char *argv[])
             REQUIRE(end != optarg && *end == '\0' && errno != ERANGE && seed >= 0);
             break;
         }
+        case 'W':
+            toroidal = true;
+            break;
         case 'v':   // verbose
             verbose++;
             break;
@@ -232,8 +238,8 @@ static int run(int argc, char *argv[])
 
 
     som::Som som = load ?
-                som::Som(loadfile, neigh, verbose, seed) :
-                som::Som(y, x, d == -1 ? dataSet.ncols : d, neigh, verbose, seed);
+                som::Som(loadfile, neigh, verbose, seed, toroidal) :
+                som::Som(y, x, d == -1 ? dataSet.ncols : d, neigh, verbose, seed, toroidal);
     if (sample_init)
         som.initFromData(dataSet);
 
@@ -244,7 +250,10 @@ static int run(int argc, char *argv[])
 
     if (r0==-1)
     {
-        r0 = (float) (som.getx() + som.gety()) / 2;
+        // on a torus, no unit is farther than max(x,y)/2 along an axis: a
+        // larger radius would update the whole map almost uniformly
+        r0 = toroidal ? std::max(1.f, (float) std::max(som.getx(), som.gety()) / 2)
+                      : (float) (som.getx() + som.gety()) / 2;
     }
 
     som.train(dataSet, tmax, r0, a0, rN, aN, sc, rcool, acool);

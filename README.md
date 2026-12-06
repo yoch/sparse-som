@@ -63,8 +63,11 @@ Usage: sparse-som
         [ -o|O cb ]      output codebook to filename (o:binary, O:text)
         [ -c|C cl ]      output classification (c:without counts, C:with counts)
         [ -n neig ]      neighborhood topology: 4=circ, 6=hexa, 8=rect (default 8)
+        [ -W ]           toroidal (wrap-around) grid; not stored in the codebook:
+                         give it again with -l (hexa needs an even nrows)
         [ -t n | -T e ]  number of training iterations or epochs (epoch = nrows)
-        [ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5)
+        [ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5;
+                         toroidal: r=max(x,y)/2, at least 1)
         [ -a a0 -A aN ]  learning rate at start and end (default a=0.5, A=1.e-37)
         [ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)
         [ -h aCool ]     alpha cooling: 0=linear, 1=exponential (default 0)
@@ -90,8 +93,11 @@ Usage: sparse-bsom
         [ -o|O cb ]      output codebook to filename (o:binary, O:text)
         [ -c|C cl ]      output classification (c:without counts, C:with counts)
         [ -n neig ]      neighborhood topology: 4=circ, 6=hexa, 8=rect (default 8)
+        [ -W ]           toroidal (wrap-around) grid; not stored in the codebook:
+                         give it again with -l (hexa needs an even nrows)
         [ -T epoc ]      number of epochs (default 10)
-        [ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5)
+        [ -r r0 -R rN ]  radius at start and end (default r=(x+y)/2, R=0.5;
+                         toroidal: r=max(x,y)/2, at least 1)
         [ -H rCool ]     radius cooling: 0=linear, 1=exponential (default 0)
         [ -s stdCf ]     sigma = radius * stdCf (default 0.3)
         [ -I ]           initialize codebook by sampling input observations
