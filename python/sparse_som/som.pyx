@@ -419,10 +419,11 @@ cdef class BSom:
         # at least that of the codebook and of the data
         X = _canonical_csr(data, self.c_som.getz())
         cb = self.codebook
+        # both operands in that precision before any product or square
         dtype = np.result_type(cb.dtype, X.dtype)
         if X.dtype != dtype:
             X = X.astype(dtype)
-        return _activation_map(cb, X)
+        return _activation_map(cb.astype(dtype, copy=False), X)
 
     @property
     def topol(self):
@@ -644,10 +645,11 @@ cdef class Som:
         # at least that of the codebook and of the data
         X = _canonical_csr(data, self.c_som.getz())
         cb = self.codebook
+        # both operands in that precision before any product or square
         dtype = np.result_type(cb.dtype, X.dtype)
         if X.dtype != dtype:
             X = X.astype(dtype)
-        return _activation_map(cb, X)
+        return _activation_map(cb.astype(dtype, copy=False), X)
 
     @property
     def topol(self):

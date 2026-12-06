@@ -187,6 +187,17 @@ static void test_normalize()
     CHECK(raw._sqsum[3] == 0.f && raw.data[raw.indptr[3]] == 0.f);
     CHECK(fabs(raw._sqsum[0] - 1.) < 1e-6);
 
+    // extremes of float32: the norm overflows (3e38) or underflows (1e-45)
+    // as a float; both rows are along the diagonal
+    {
+        write_file("test_ext.txt", "big 0:3e38 1:3e38\ntiny 0:1e-45 1:1e-45\n");
+        dataset ext("test_ext.txt");
+        ext.normalize();
+        for (int j=0; j<4; ++j)
+            CHECK(fabs(ext.data[j] - 0.70710678) < 1e-6);
+        CHECK(fabs(ext._sqsum[0] - 1.) < 1e-6 && fabs(ext._sqsum[1] - 1.) < 1e-6);
+    }
+
     const size_t dim = raw.ncols;
 
     // online: same codebook, -N on raw input vs normalized input (rows a and

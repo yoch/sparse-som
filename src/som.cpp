@@ -291,77 +291,7 @@ void Som::update(const CSR& data, size_t n, size_t kStar, double radius, double 
 
 void Som::getBmus(const CSR& data, size_t * const bmus, double * const dsts, size_t * const second, bool correct) const
 {
-    assert(data._sqsum != NULL || !correct);
-
-    double * sdsts = NULL;
-
-    fill_n(bmus, data.nrows, 0);
-    fill_n(dsts, data.nrows, DBL_MAX);
-
-    if (second)
-    {
-        sdsts = new double[data.nrows];
-        fill_n(second, data.nrows, 0);
-        fill_n(sdsts, data.nrows, DBL_MAX);
-    }
-
-    for (size_t k=0; k < m_height * m_width; ++k)
-    {
-        const double * const w = codebook + k * m_dim;
-
-        // precompute {w_k}^2
-        const double w2 = squared(w, m_dim);
-
-// ensure that two threads don't access shared data (at i index) at a time
-#pragma omp parallel for // shared(data,k,w2)
-
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            const int ind = data.indptr[i];
-            const int vsz = data.indptr[i+1] - ind;
-            const float * const vsp = &data.data[ind];
-            const int * const vind = &data.indices[ind];
-
-            // pseudo squared distance, d_i = d_i + X_i^2
-            const double dst = w2 - 2 * prod(vsp, vind, vsz, w);
-
-            if (!second)
-            {
-                if (dst < dsts[i])
-                {
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-            }
-            else // second!=NULL
-            {
-                if (dst < dsts[i])
-                {
-                    second[i] = bmus[i];
-                    sdsts[i] = dsts[i];
-                    bmus[i] = k;
-                    dsts[i] = dst;
-                }
-                else if (dst < sdsts[i])
-                {
-                    second[i] = k;
-                    sdsts[i] = dst;
-                }
-            }
-        }
-    }
-
-    if (correct)
-    {
-#pragma omp parallel for
-        for (idx_t i=0; i < (idx_t) data.nrows; ++i)
-        {
-            dsts[i] = max(0., dsts[i] + data._sqsum[i]);   // X^2 in double precision
-        }
-    }
-
-    if (sdsts)
-        delete [] sdsts;
+    find_bmus(data, codebook, m_height * m_width, m_dim, bmus, dsts, second, correct);
 }
 
 void Som::train(const CSR& data, size_t tmax,

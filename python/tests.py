@@ -888,6 +888,42 @@ def test_som_activation_map_keeps_float64(sklearn, monkeypatch):
     np.testing.assert_allclose(act.ravel(), [4e-8, 0], atol=1e-8)
 
 
+@pytest.mark.parametrize('sklearn', [True, False])
+def test_bsom_activation_map_float64_data(sklearn, monkeypatch):
+    # float64 data against float32 prototypes: the squares of the prototypes
+    # are taken in float64 too
+    monkeypatch.setattr(som_module, 'HAS_SKLEARN', sklearn)
+    som = _make(BSom, [[[100.0], [100.01]]])
+    x = float(som.codebook[0, 1, 0])        # the stored float32 value
+    act = som.activation_map(sp.csr_matrix(np.array([[x]], dtype=np.float64)))
+    assert act.dtype == np.float64
+    assert act.ravel().argmin() == 1
+    np.testing.assert_allclose(act.ravel(), [x - float(som.codebook[0, 0, 0]), 0], atol=1e-9)
+
+
+@pytest.mark.parametrize('value', [20003.0, float(np.float32(0.9))])
+def test_bsom_exact_match_has_zero_quantization_error(value):
+    som = _make(BSom, [[[value], [2 * value]]])
+    X = sp.csr_matrix(np.array([[value]], dtype=np.float32))
+    np.testing.assert_array_equal(som.bmus(X, qt_error=True), [[0, 0]])
+    assert som.quantization_error == 0.0
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_close_candidates_ranked_exactly(cls):
+    # |x|^2 = 1e16: w^2 - 2 x.w cannot tell distances 1 and 0 apart
+    big = 1e8 if cls is Som else 2.0 ** 26     # exact as float32 for BSom
+    step = 1.0 if cls is Som else 8.0          # float32 spacing at 2^26
+    som = _make(cls, [[[big + step], [big], [big + 2 * step]]])
+    X = sp.csr_matrix(np.array([[big]], dtype=np.float64))
+    bmus, seconds, dsts = som._bmus_and_seconds(X)
+    np.testing.assert_array_equal(bmus, [1])
+    np.testing.assert_array_equal(seconds, [0])
+    assert dsts[0] == 0.0
+    som.bmus(X, qt_error=True)
+    assert som.quantization_error == 0.0
+
+
 def test_umatrix_bounded_memory():
     import tracemalloc
     som = BSom(24, 24, 4096, seed=0)

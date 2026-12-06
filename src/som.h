@@ -14,6 +14,7 @@
 #include <random>
 #include <atomic>
 #include <istream>
+#include <type_traits>
 
 // helper
 template<class T>
@@ -120,27 +121,37 @@ T * read_codebook_values(std::istream& in, size_t sz, const std::string& filenam
         in.seekg(start);
     }
 
-    std::vector<float> buf(std::min<size_t>(SOM_IO_BUFSIZE, sz));
-    std::vector<T> grown;           // only for streams of unknown size
-    T * out = sized ? new T[sz] : NULL;
-    for (size_t k=0; k < sz; k += buf.size())
+    // a file of known size is read straight into the result; a stream of
+    // unknown size into a result that grows (by half) with what is read, so
+    // that a bogus header allocates no more than the data that is there
+    size_t cap = sized ? sz : std::min<size_t>(SOM_IO_BUFSIZE, sz);
+    T * out = new T[cap];
+    // float32 values for another T go through a small conversion buffer
+    const size_t chunk = std::is_same<T, float>::value ? SOM_IO_BUFSIZE
+                         : std::min<size_t>(SOM_IO_BUFSIZE, 65536);
+    std::vector<float> buf(std::is_same<T, float>::value ? 0 : std::min(chunk, sz));
+    for (size_t k=0; k < sz; )
     {
-        const size_t toread = std::min<size_t>(buf.size(), sz - k);
-        in.read((char*) buf.data(), toread * sizeof(float));
+        if (k == cap)
+        {
+            const size_t newcap = std::min(sz, cap + std::max<size_t>(cap / 2, 1));
+            T * const grown = new T[newcap];
+            std::copy(out, out + k, grown);
+            delete [] out;
+            out = grown;
+            cap = newcap;
+        }
+        const size_t toread = std::min(chunk, cap - k);
+        char * const dst = buf.empty() ? (char*) (out + k) : (char*) buf.data();
+        in.read(dst, toread * sizeof(float));
         if ((size_t) in.gcount() != toread * sizeof(float))
         {
             delete [] out;
             throw incomplete;
         }
-        if (out)
+        if (!buf.empty())
             std::copy(buf.begin(), buf.begin() + toread, out + k);
-        else
-            grown.insert(grown.end(), buf.begin(), buf.begin() + toread);
-    }
-    if (!out)
-    {
-        out = new T[sz];
-        std::copy(grown.begin(), grown.end(), out);
+        k += toread;
     }
     return out;
 }
@@ -166,6 +177,147 @@ inline unsigned long long make_seed(long long seed)
     catch (...)
     {}
     return s + 0x9E3779B97F4A7C15ULL * ++counter;
+}
+
+
+
+/*
+ * Squared distance between the sparse row (vsp, vind, vsz), with sorted
+ * distinct indices, and the dense prototype w, whose squared norm is w2:
+ * the sum over the row's columns of (x_j - w_j)^2, plus the prototype mass
+ * outside them (w2 minus the squares of w on the row's columns). Unlike
+ * w2 - 2 x.w + x2, it cancels no large terms on the row's columns: an exact
+ * match gives 0 whatever the norms.
+ */
+template<class T>
+inline double sparse_sqdist(const float * const vsp, const int * const vind, const size_t vsz,
+                            const T * const w, const double w2)
+{
+    double nz = 0., wnz = 0.;
+    for (size_t j=0; j < vsz; ++j)
+    {
+        const double wj = w[vind[j]];
+        const double e = vsp[j] - wj;
+        nz += e * e;
+        wnz += wj * wj;
+    }
+    return nz + std::max(0., w2 - wnz);
+}
+
+
+/*
+ * Best matching units of the rows of `data` among the nunits prototypes of
+ * `codebook` (nunits * dim values), and optionally the second best units.
+ *
+ * Units are first ranked with w2 - 2 x.w, in double precision (one pass over
+ * the codebook, the data being sparse). That score loses the absolute
+ * precision of large norms: when the best scores (or, with `second`, the
+ * second and third) are closer than its error bound, the row's units are
+ * ranked again with sparse_sqdist. dsts receives the squared distance to the
+ * best unit (sparse_sqdist), or if !correct that distance minus |x|^2.
+ */
+template<class T, class D>
+void find_bmus(const CSR& data, const T * const codebook, const size_t nunits, const size_t dim,
+               size_t * const bmus, D * const dsts, size_t * const second, const bool correct)
+{
+    const size_t n = data.nrows;
+    std::vector<double> w2(nunits);
+    for (size_t k=0; k < nunits; ++k)
+    {
+        const T * const w = codebook + k * dim;
+        double sum = 0.;
+        for (size_t j=0; j < dim; ++j)
+            sum += (double) w[j] * w[j];
+        w2[k] = sum;
+    }
+
+    std::vector<double> s1(n, DBL_MAX), s2(n, DBL_MAX), s3(n, DBL_MAX);
+    std::vector<size_t> b2(n, 0), b3(n, 0);
+    std::fill_n(bmus, n, 0);
+
+    for (size_t k=0; k < nunits; ++k)
+    {
+        const T * const w = codebook + k * dim;
+        const double wk2 = w2[k];
+// each thread owns its rows
+#pragma omp parallel for
+        for (int i=0; i < data.nrows; ++i)
+        {
+            double xw = 0.;
+            for (int j=data.indptr[i]; j < data.indptr[i+1]; ++j)
+                xw += (double) data.data[j] * w[data.indices[j]];
+            const double s = wk2 - 2 * xw;
+            if (s < s1[i])
+            {
+                s3[i] = s2[i]; b3[i] = b2[i];
+                s2[i] = s1[i]; b2[i] = bmus[i];
+                s1[i] = s; bmus[i] = k;
+            }
+            else if (s < s2[i])
+            {
+                s3[i] = s2[i]; b3[i] = b2[i];
+                s2[i] = s; b2[i] = k;
+            }
+            else if (s < s3[i])
+            {
+                s3[i] = s; b3[i] = k;
+            }
+        }
+    }
+
+    // relative error bound of the scores: sums of at most dim + nnz terms
+    const double gamma = 4. * (dim + 4) * DBL_EPSILON;
+
+#pragma omp parallel for
+    for (int i=0; i < data.nrows; ++i)
+    {
+        const int ind = data.indptr[i];
+        const size_t vsz = data.indptr[i+1] - ind;
+        const float * const vsp = &data.data[ind];
+        const int * const vind = &data.indices[ind];
+
+        double x2 = 0.;
+        for (size_t j=0; j < vsz; ++j)
+            x2 += (double) vsp[j] * vsp[j];
+
+        // the score of unit k is within gamma * (2 w2[k] + x2) of its exact
+        // value w2[k] - 2 x.w_k: two scores closer than the sum of their
+        // bounds may be in the wrong order
+        const double e1 = gamma * (2 * w2[bmus[i]] + x2);
+        const double e2 = gamma * (2 * w2[b2[i]] + x2);
+        const double e3 = gamma * (2 * w2[b3[i]] + x2);
+        const bool tie1 = nunits > 1 && s2[i] - s1[i] <= e1 + e2;
+        const bool tie2 = second && nunits > 2 && s3[i] - s2[i] <= e2 + e3;
+
+        double d1;
+        if (tie1 || tie2)
+        {
+            d1 = DBL_MAX;
+            double d2 = DBL_MAX;
+            size_t k1 = 0, k2 = 0;
+            for (size_t k=0; k < nunits; ++k)
+            {
+                const double d = sparse_sqdist(vsp, vind, vsz, codebook + k * dim, w2[k]);
+                if (d < d1)
+                {
+                    d2 = d1; k2 = k1;
+                    d1 = d; k1 = k;
+                }
+                else if (d < d2)
+                {
+                    d2 = d; k2 = k;
+                }
+            }
+            bmus[i] = k1;
+            b2[i] = k2;
+        }
+        else
+            d1 = sparse_sqdist(vsp, vind, vsz, codebook + bmus[i] * dim, w2[bmus[i]]);
+
+        dsts[i] = (D) (correct ? d1 : d1 - x2);
+        if (second)
+            second[i] = b2[i];
+    }
 }
 
 

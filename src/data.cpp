@@ -28,11 +28,12 @@ void CSR::normalize()
         if (!(_sqsum[i] > 0.))
             continue;
 
-        const float norm = std::sqrt(_sqsum[i]);   // as float, like the data
+        // in double: the norm of float data may be out of the float range
+        const double norm = std::sqrt(_sqsum[i]);
         double sumOfSquares = 0.;
         for (int j=indptr[i]; j<indptr[i+1]; ++j)
         {
-            data[j] /= norm;
+            data[j] = (float) (data[j] / norm);
             sumOfSquares += (double) data[j] * data[j];
         }
         _sqsum[i] = sumOfSquares;
