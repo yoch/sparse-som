@@ -143,6 +143,36 @@ const readSelection = page => page.evaluate(() => {
   check(d.errors.length === 0, "no console error with a deep link");
   await d.page.close();
 
+  // ---- opening a new page directly on an address ----
+  const opening = async (hash, want) => {
+    const o = await openPage(browser, base + "index.html" + hash, { width: 1366, height: 900 });
+    const got = await o.page.evaluate(() => ({ id: M.id[selected], msg: document.querySelector("#msg").textContent, hash: location.hash,
+      default_id: M.id[ID_INDEX.has(A.meta.default_molecule) ? ID_INDEX.get(A.meta.default_molecule) : NR] }));
+    await o.page.close();
+    check(o.errors.length === 0, `no console error opening "${hash || "(no hash)"}"`);
+    return got;
+  };
+  let o = await opening("", null);
+  check(o.id === o.default_id && o.msg === "" && o.hash === "#mol=" + encodeURIComponent(o.default_id), "no selection in the address: the default molecule, no message");
+  const valid = report.ids[report.n_ref + 7];
+  o = await opening("#mol=" + encodeURIComponent(valid));
+  check(o.id === valid && /^Located /.test(o.msg) && o.hash === "#mol=" + encodeURIComponent(valid), "a valid ID in the address opens on it");
+  o = await opening("#mol=CHEMBL_NOT_THERE");
+  check(o.id === o.default_id && /CHEMBL_NOT_THERE is not in this catalogue/.test(o.msg) && /showing .* instead/.test(o.msg) && o.hash === "#mol=CHEMBL_NOT_THERE",
+    "an unknown ID in the address is reported on opening; the default molecule is shown and the address keeps what was asked");
+  report.opening_unknown = o;
+  // after an unknown link, a valid change of address still selects
+  const d2 = await openPage(browser, base + "index.html#mol=CHEMBL_NOT_THERE", { width: 1366, height: 900 });
+  await d2.page.evaluate(id => { location.hash = "#mol=" + encodeURIComponent(id); }, valid);
+  await d2.page.waitForFunction(id => M.id[selected] === id, valid);
+  check(/^Located /.test(await d2.page.textContent("#msg")), "after it, a change of address to a valid ID selects it");
+  await d2.page.evaluate(() => { location.hash = "#mol=NOT_AN_ID_EITHER"; });
+  await d2.page.waitForTimeout(100);
+  check(await d2.page.evaluate(id => M.id[selected] === id, valid) && /NOT_AN_ID_EITHER is not in this catalogue/.test(await d2.page.textContent("#msg")),
+    "a later change to an unknown ID is reported and keeps the selection");
+  check(d2.errors.length === 0, "no console error across these changes");
+  await d2.page.close();
+
   // ---- small screen ----
   const m = await openPage(browser, base + "index.html", { width: 390, height: 844 });
   const overflow = await m.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

@@ -576,10 +576,11 @@ const cellName = u => `(${Math.floor(u / W)}, ${u % W})`;
 function img(i, cls) { return `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(M.name[i])}" src="mol/${encodeURIComponent(M.id[i])}.svg">`; }
 function molLink(j) { return `<a href="#mol=${encodeURIComponent(M.id[j])}" data-mol="${j}">${esc(M.name[j])}</a>`; }
 function setTag(j) { return `<span class="tag ${M.query[j] ? "qry" : "ref"}">${M.query[j] ? "held-out query" : "reference"}</span>`; }
-function selectMol(i, why) {
+// keepHash: leave the address as it is (a link that asked for an unknown molecule keeps showing what it asked for)
+function selectMol(i, why, keepHash) {
   selected = i;
   if (why !== undefined) $("msg").textContent = why;
-  if (i >= 0 && decodeURIComponent(location.hash.slice(5)) !== M.id[i]) history.replaceState(null, "", "#mol=" + encodeURIComponent(M.id[i]));
+  if (i >= 0 && !keepHash && decodeURIComponent(location.hash.slice(5)) !== M.id[i]) history.replaceState(null, "", "#mol=" + encodeURIComponent(M.id[i]));
   drawAll(); renderSelection();
 }
 window.selectMol = selectMol;
@@ -755,18 +756,30 @@ $("search").addEventListener("input", e => {
   selectMol(i, `Found ${M.name[i]} (${M.id[i]}), ${M.query[i] ? "held-out query" : "reference"}` + (hits.length > 1 ? ` — first of ${hits.length} matches` : ""));
 });
 const ID_INDEX = new Map(M.id.map((id, i) => [id, i]));
+// the selection asked for by the address: "none" (no #mol=), "ok" (selected) or "unknown" (asked for, not in the catalogue)
 function fromHash() {
   const m = /^#mol=(.+)$/.exec(location.hash);
-  if (!m) return false;
-  const id = decodeURIComponent(m[1]), i = ID_INDEX.get(id);
-  if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return false; }
+  if (!m) return "none";
+  let id;
+  try { id = decodeURIComponent(m[1]); } catch (e) { id = m[1]; }
+  const i = ID_INDEX.get(id);
+  if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return "unknown"; }
   if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})`);
-  return true;
+  return "ok";
 }
 window.addEventListener("hashchange", fromHash);
 window.addEventListener("resize", drawAll);
 renderLegend();
-if (!fromHash()) { const start = ID_INDEX.get(A.meta.default_molecule); selectMol(start !== undefined ? start : NR, ""); }
+{
+  // on opening: a link to an unknown molecule is reported, not replaced silently by the default molecule
+  const asked = fromHash();
+  if (asked !== "ok") {
+    const start = ID_INDEX.get(A.meta.default_molecule), i = start !== undefined ? start : NR;
+    if (asked === "none") selectMol(i, "");
+    else selectMol(i, `${$("msg").textContent} The link asked for a molecule this catalogue (${N.toLocaleString("en")} molecules) does not hold; ` +
+                      `showing ${M.name[i]} (${M.id[i]}) instead.`, true);
+  }
+}
 renderResults();
 </script>
 </body>

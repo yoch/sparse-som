@@ -114,7 +114,9 @@ The page shows SOM seed 42 and UMAP seed 42, chosen in advance and not as the be
 
 Each radius covers 0.8 %, 5.3 %, 14.3 % and 27.6 % of the library on average. The page also plots recall against budget, with K-means and the shuffled grid as reference points.
 
-What the numbers say:
+These numbers, and every statement below, come from the **reference run**: the committed [`comparison.json`](comparison.json). Other builds of the same protocol can differ for UMAP; see [Reproducibility](#reproducibility).
+
+What the numbers say, in the reference run:
 - **UMAP with `n_neighbors=15` is the best view from r=1 on, at every k.**
   - At r=1 it leads the SOM by +6.8 points of Recall@1 and +9.2 of Recall@10.
   - Paired query by query (SOM seed 42 against UMAP seed 42, r=1, Recall@10), UMAP is better for 286 queries, equal for 220 and worse for 109.
@@ -154,7 +156,48 @@ The SOM learns with the Euclidean distance on the fingerprints, and UMAP with th
 - the versions of the dependencies and the thread settings;
 - the script commit and the provenance of the imported `sparse_som` engine.
 
-The results above come from script commit `6229555` and the engine installed by pip from commit `d536b67`. The Pages build records its own run next to the page (`comparison.json`, `metrics.json`).
+The results above come from the **reference run**, committed in [`comparison.json`](comparison.json):
+- script commit `6229555`, engine installed by pip from commit `d536b67`;
+- a 4-CPU Linux x86_64 machine (`Linux-6.18.44-fc-v1300-x86_64-with-glibc2.39`), 2 threads;
+- Python 3.13.18, numpy 2.5.5, scipy 1.18.1, umap-learn 0.6.0, pynndescent 0.8.0, numba 0.68.1, llvmlite 0.50.0, scikit-learn 1.9.1, RDKit 2026.09.3.
+
+**The published page shows its own run.** The `pages` workflow runs the whole protocol again on a GitHub runner. The page's tables and curve come from that run, which is stored next to the page (`comparison.json`, `metrics.json`). They are not this file's numbers when the two runs differ.
+
+**Runs compared with the reference** (`results` of `comparison.json`, compared value by value):
+
+| Run | Where | Code | `data`, `protocol` | SOM, PCA | UMAP |
+| --- | --- | --- | --- | --- | --- |
+| Local rebuilds | same machine type as the reference | `decf5e3`, `086d03b`, `ca83f61`, then the atlas code of `2ad13f3` | identical | identical | identical |
+| CI `pages` 47786418813 | GitHub runner, `Linux-7.0.0-1020-azure-x86_64-with-glibc2.43` | `60b3015` (PR merge commit) | identical | identical | identical |
+| CI `pages` 47790195611 | same | `3804a86` | identical | identical | identical |
+| CI `pages` 47798425251 | same | `086d03b` | identical | identical | identical |
+| CI `pages` 47800660098 | same | `f21bbd5` (#46) | identical | identical | **different** |
+| CI `pages` 47806005866 | same | `c5b3998` (#47) | identical | identical | **different**, same values as 47800660098 |
+
+**In the two differing runs:**
+- all six UMAP runs differ (n=15 and n=50, seeds 42, 43 and 44);
+- the SOM and PCA results, the IDs, the fingerprints and the split are the same as in the reference;
+- some examples, in % of recall:
+
+| View, radius, k | Reference | CI 47800660098 and 47806005866 |
+| --- | ---: | ---: |
+| UMAP n=15, r=0, Recall@1 | 59.98 | 58.61 |
+| UMAP n=15, r=1, Recall@10 | 72.33 | 72.10 |
+| UMAP n=50, r=1, Recall@10 | 65.35 | 64.13 |
+| UMAP n=15, r=3, Recall@10 | 88.58 | 89.08 |
+| UMAP n=50, r=3, Recall@1 | 92.97 | 90.99 |
+| PCA-2D, r=3, Recall@1 | 93.17 | 93.17 |
+| UMAP n=15, r=3, Recall@1 | 93.37 | 93.14 |
+
+In those runs, PCA-2D is ahead of UMAP n=15 at r=3 for Recall@1 (93.17 against 93.14). "UMAP n=15 is the best view from r=1 on, at every k" therefore holds in the reference run, not in every run. The SOM's position against UMAP n=15 is the same in all these runs: ahead only at r=0 for Recall@1.
+
+**Cause: not established.**
+- The recorded package versions are the same in all these runs.
+- The runner platform string is the same in the CI runs that reproduce the reference and in those that do not.
+- The atlas code of `2ad13f3`, the same as in `c5b3998`, reproduces the reference locally.
+- So neither the recorded versions, nor the platform string, nor the code alone separates the runs. The comparison does not record the runner's CPU model or numba's threading layer.
+
+UMAP runs on one thread with a fixed `random_state` here, but its exact results can still depend on the environment. The committed reference is kept as it is, with this provenance.
 
 ### Limits
 
