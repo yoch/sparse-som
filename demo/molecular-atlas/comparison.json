@@ -1,0 +1,3597 @@
+{
+ "protocol": {
+  "views": "SOM (native BSom, Euclidean training), PCA-2D (exact SVD of the centered references), UMAP-2D (umap-learn, Jaccard distance = 1 - Tanimoto on the binary fingerprints)",
+  "fit": "references only; queries mapped afterwards (SOM BMU, PCA mean and axes, UMAP transform)",
+  "candidates": "SOM: references in the cells within Chebyshev distance r of the query's cell on the torus, each cell once; PCA/UMAP: the B nearest references in 2D (squared Euclidean distance on coordinates rounded to 4 decimals, ties by reference order), B = the SOM candidate count of the same query and radius",
+  "recall": "recall@k with ties at the k-th similarity sharing the remaining places (retrieval_metrics.py)",
+  "aggregation": "SOM: one value per SOM seed; PCA: one value per SOM budget vector; UMAP: per UMAP seed, the mean over the SOM budget vectors; tables give mean, min and max of these values",
+  "ks": [
+   1,
+   5,
+   10
+  ],
+  "radii": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "som_seeds": [
+   42,
+   43,
+   44
+  ],
+  "umap": {
+   "n_components": 2,
+   "min_dist": 0.1,
+   "metric": "jaccard",
+   "compatibility_layout": true,
+   "n_neighbors": [
+    15,
+    50
+   ],
+   "seeds": [
+    42,
+    43,
+    44
+   ]
+  },
+  "som": {
+   "grid": "12x15",
+   "topology": "RECT",
+   "toroidal": true,
+   "epochs": 40,
+   "r0": 6.0,
+   "rN": 0.5,
+   "std": 0.3,
+   "init": "native -I -S <seed>"
+  },
+  "curve_budgets": [
+   1,
+   2,
+   3,
+   5,
+   7,
+   10,
+   15,
+   20,
+   30,
+   50,
+   70,
+   100,
+   150,
+   200,
+   300,
+   500,
+   700,
+   1000,
+   1500,
+   2458
+  ],
+  "coordinate_decimals": 4,
+  "displayed": {
+   "som_seed": 42,
+   "umap_seed": 42
+  }
+ },
+ "data": {
+  "tsv_file": "chembl37_phase3_small_molecules.tsv",
+  "tsv_sha256": "ef87f6032539e168a315d69cb8f517c8b7b3aa197dc1de144ff0a62e8afc9e35",
+  "fingerprint": "Morgan bit fingerprint, radius=2, fpSize=2048",
+  "split": "80/20 deterministic after deduplication (seed=42)",
+  "n_reference": 2458,
+  "n_queries": 615,
+  "reference_ids_sha256": "94c21f43be23b05b1d8f08fbe99561bf0c7851d2b220b2c4794daa5cd3a26e3e",
+  "query_ids_sha256": "7a1ec7f06e1afe614abac557c7573aadb3c657f604a744583e898f6351ae9c61",
+  "fingerprints_sha256": "1b662850c896e2e92228eafd57ca7e1fa984b2b01eb766af779019c3faefa95b"
+ },
+ "environment": {
+  "machine": "Linux x86_64, 4 CPUs",
+  "platform": "Linux-6.18.44-fc-v1300-x86_64-with-glibc2.39",
+  "threads": 2,
+  "worker_thread_env": {
+   "OMP_NUM_THREADS": "2",
+   "OPENBLAS_NUM_THREADS": "2",
+   "MKL_NUM_THREADS": "2",
+   "NUMBA_NUM_THREADS": "2"
+  },
+  "build_process_threads": {
+   "OMP_NUM_THREADS": "unset",
+   "OPENBLAS_NUM_THREADS": "unset",
+   "MKL_NUM_THREADS": "unset",
+   "threadpools": [
+    {
+     "user_api": "blas",
+     "internal_api": "openblas",
+     "num_threads": 4,
+     "version": "0.3.31.dev"
+    },
+    {
+     "user_api": "openmp",
+     "internal_api": "openmp",
+     "num_threads": 4,
+     "version": null
+    },
+    {
+     "user_api": "blas",
+     "internal_api": "openblas",
+     "num_threads": 4,
+     "version": "0.3.34.237.2"
+    },
+    {
+     "user_api": "openmp",
+     "internal_api": "openmp",
+     "num_threads": 4,
+     "version": null
+    }
+   ]
+  },
+  "versions": {
+   "python": "3.13.18",
+   "numpy": "2.5.5",
+   "scipy": "1.18.1",
+   "rdkit": "2026.09.3",
+   "sparse_som": "0.6.2",
+   "umap-learn": "0.6.0",
+   "pynndescent": "0.8.0",
+   "numba": "0.68.1",
+   "llvmlite": "0.50.0",
+   "scikit-learn": "1.9.1"
+  }
+ },
+ "provenance": {
+  "script": {
+   "git": {
+    "commit": "62295550d743440b2d42477501f2ec40fe937dd9",
+    "dirty": false
+   },
+   "files_sha256": {
+    "atlas_page.py": "8eb65cc0c3461d56b026592df99e79c6e75e3f1b48572fadfdd26190afe7cb40",
+    "build_atlas.py": "271a9e6727a16164e6f38eb7c32a74ce55321ce36b06951c50132ffe2f93b862",
+    "comparison.py": "0ca30f88f6385d4d4f8856f2d88a6422a9b675dcd30c50d867ca0d16136aba70",
+    "projections.py": "0cb615c056052d3cd1c22f20c3f7bc89aea6914db498934a9572d44509f8e214",
+    "retrieval_metrics.py": "fb160e2b15c1d7c28d6bba60027f2d3a5c0a4508cd3acefef905c4b4af206d8f",
+    "test_atlas_page.py": "5e06fc25e7929a500ec10e7b51c8c0dd04133908ff3a4d66b8a6ef8bd54c443f",
+    "test_comparison.py": "157d176db102f22ceb993e7f6a88765dd62b6ea93f894d9d2534d64db002be5c",
+    "test_projections.py": "a37caa9436f8d1a9a77c8a7adbe61ec376b83ca40ef619092cbc071162d58e33",
+    "test_retrieval_metrics.py": "b6f4899ce90f480a91848db22aa8b60a16b4dfd74cdcc65a07c8d179812ecf76"
+   }
+  },
+  "engine": {
+   "package_file": "/tmp/claude-0/s/960157818182/scratchpad/uvenv/lib/python3.13/site-packages/sparse_som/__init__.py",
+   "extension_file": "/tmp/claude-0/s/960157818182/scratchpad/uvenv/lib/python3.13/site-packages/sparse_som/som.cpython-313-x86_64-linux-gnu.so",
+   "version": "0.6.2",
+   "distribution": "/tmp/claude-0/s/960157818182/scratchpad/uvenv/lib/python3.13/site-packages",
+   "install_url": "https://github.com/yoch/sparse-som",
+   "commit": "d536b67b2c24601ad7c5a605a92581b458e95749",
+   "commit_status": "recorded by pip for a VCS install of these files"
+  },
+  "native_cli": {
+   "path": "build/sparse-bsom",
+   "sha256": "3d158c8acb9b1284448fe4d486f123d250b8db7e737ae647c20b99bb7e530828",
+   "built_from": "src/ of the checkout above (make -C src mk-bsom before training)"
+  }
+ },
+ "som_runs": [
+  {
+   "seed": 42,
+   "train_s": 0.288,
+   "wall_s": 0.298,
+   "train_peak_rss_mib": 10.1,
+   "occupied_cells": 176,
+   "heldout_qe": 5.268,
+   "heldout_te": 0.4114,
+   "query_projection": {
+    "method": "som",
+    "import_s": 0.756,
+    "rss_before_fit_mib": 189.8,
+    "fit_s": 0.0015,
+    "transform_s": 0.0014,
+    "peak_rss_mib": 189.8,
+    "total_s": 0.763
+   }
+  },
+  {
+   "seed": 43,
+   "train_s": 0.219,
+   "wall_s": 0.229,
+   "train_peak_rss_mib": 10.1,
+   "occupied_cells": 179,
+   "heldout_qe": 5.2831,
+   "heldout_te": 0.413,
+   "query_projection": {
+    "method": "som",
+    "import_s": 0.551,
+    "rss_before_fit_mib": 189.8,
+    "fit_s": 0.0016,
+    "transform_s": 0.0016,
+    "peak_rss_mib": 189.8,
+    "total_s": 0.558
+   }
+  },
+  {
+   "seed": 44,
+   "train_s": 0.224,
+   "wall_s": 0.233,
+   "train_peak_rss_mib": 10.1,
+   "occupied_cells": 177,
+   "heldout_qe": 5.2434,
+   "heldout_te": 0.4309,
+   "query_projection": {
+    "method": "som",
+    "import_s": 0.592,
+    "rss_before_fit_mib": 189.8,
+    "fit_s": 0.0016,
+    "transform_s": 0.0014,
+    "peak_rss_mib": 189.8,
+    "total_s": 0.599
+   }
+  }
+ ],
+ "projection_runs": [
+  {
+   "view": "pca",
+   "n_neighbors": null,
+   "seed": null,
+   "cost": {
+    "method": "pca",
+    "import_s": 0.0,
+    "rss_before_fit_mib": 189.8,
+    "fit_s": 3.417,
+    "transform_s": 0.0075,
+    "peak_rss_mib": 414.3,
+    "total_s": 3.509
+   }
+  },
+  {
+   "view": "umap15",
+   "n_neighbors": 15,
+   "seed": 42,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.273,
+    "warmup_s": 8.399,
+    "rss_before_fit_mib": 386.9,
+    "fit_s": 11.607,
+    "transform_s": 6.404,
+    "peak_rss_mib": 421.7,
+    "total_s": 27.702
+   }
+  },
+  {
+   "view": "umap15",
+   "n_neighbors": 15,
+   "seed": 43,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.273,
+    "warmup_s": 7.782,
+    "rss_before_fit_mib": 387.2,
+    "fit_s": 11.005,
+    "transform_s": 7.939,
+    "peak_rss_mib": 421.9,
+    "total_s": 28.015
+   }
+  },
+  {
+   "view": "umap15",
+   "n_neighbors": 15,
+   "seed": 44,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.277,
+    "warmup_s": 8.976,
+    "rss_before_fit_mib": 387.1,
+    "fit_s": 14.93,
+    "transform_s": 7.922,
+    "peak_rss_mib": 421.8,
+    "total_s": 33.19
+   }
+  },
+  {
+   "view": "umap50",
+   "n_neighbors": 50,
+   "seed": 42,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.491,
+    "warmup_s": 8.263,
+    "rss_before_fit_mib": 387.2,
+    "fit_s": 12.626,
+    "transform_s": 7.45,
+    "peak_rss_mib": 426.3,
+    "total_s": 29.846
+   }
+  },
+  {
+   "view": "umap50",
+   "n_neighbors": 50,
+   "seed": 43,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.056,
+    "warmup_s": 8.89,
+    "rss_before_fit_mib": 387.2,
+    "fit_s": 11.926,
+    "transform_s": 7.424,
+    "peak_rss_mib": 426.4,
+    "total_s": 29.334
+   }
+  },
+  {
+   "view": "umap50",
+   "n_neighbors": 50,
+   "seed": 44,
+   "cost": {
+    "method": "umap",
+    "import_s": 1.427,
+    "warmup_s": 8.0,
+    "rss_before_fit_mib": 387.0,
+    "fit_s": 11.571,
+    "transform_s": 5.112,
+    "peak_rss_mib": 426.2,
+    "total_s": 26.135
+   }
+  }
+ ],
+ "results": {
+  "table": [
+   {
+    "radius": 0,
+    "view": "som",
+    "label": "SOM 12\u00d715 torus",
+    "runs": "3 SOM seeds",
+    "candidates": {
+     "mean": 18.99,
+     "median": 18.0,
+     "std": 7.78,
+     "p10": 10.0,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 29.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": {
+     "mean": 64.01,
+     "min": 63.09,
+     "max": 65.2
+    },
+    "recall@5": {
+     "mean": 51.2,
+     "min": 50.11,
+     "max": 52.52
+    },
+    "recall@10": {
+     "mean": 42.89,
+     "min": 42.5,
+     "max": 43.54
+    }
+   },
+   {
+    "radius": 0,
+    "view": "pca",
+    "label": "PCA-2D",
+    "runs": "budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 18.99,
+     "median": 18.0,
+     "std": 7.78,
+     "p10": 10.0,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 29.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": {
+     "mean": 27.86,
+     "min": 27.32,
+     "max": 28.62
+    },
+    "recall@5": {
+     "mean": 16.64,
+     "min": 16.46,
+     "max": 16.91
+    },
+    "recall@10": {
+     "mean": 13.24,
+     "min": 12.96,
+     "max": 13.56
+    }
+   },
+   {
+    "radius": 0,
+    "view": "umap15",
+    "label": "UMAP-2D n_neighbors=15",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 18.99,
+     "median": 18.0,
+     "std": 7.78,
+     "p10": 10.0,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 29.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": {
+     "mean": 59.98,
+     "min": 58.92,
+     "max": 61.89
+    },
+    "recall@5": {
+     "mean": 52.58,
+     "min": 52.26,
+     "max": 52.79
+    },
+    "recall@10": {
+     "mean": 45.72,
+     "min": 45.26,
+     "max": 46.29
+    }
+   },
+   {
+    "radius": 0,
+    "view": "umap50",
+    "label": "UMAP-2D n_neighbors=50",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 18.99,
+     "median": 18.0,
+     "std": 7.78,
+     "p10": 10.0,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 29.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": {
+     "mean": 40.61,
+     "min": 39.46,
+     "max": 42.27
+    },
+    "recall@5": {
+     "mean": 35.51,
+     "min": 34.85,
+     "max": 36.79
+    },
+    "recall@10": {
+     "mean": 31.81,
+     "min": 31.13,
+     "max": 33.07
+    }
+   },
+   {
+    "radius": 1,
+    "view": "som",
+    "label": "SOM 12\u00d715 torus",
+    "runs": "3 SOM seeds",
+    "candidates": {
+     "mean": 129.32,
+     "median": 132.0,
+     "std": 25.11,
+     "p10": 97.0,
+     "p25": 112.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 57,
+     "max": 207
+    },
+    "recall@1": {
+     "mean": 75.72,
+     "min": 74.47,
+     "max": 76.75
+    },
+    "recall@5": {
+     "mean": 68.5,
+     "min": 68.1,
+     "max": 68.98
+    },
+    "recall@10": {
+     "mean": 63.11,
+     "min": 62.6,
+     "max": 63.38
+    }
+   },
+   {
+    "radius": 1,
+    "view": "pca",
+    "label": "PCA-2D",
+    "runs": "budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 129.32,
+     "median": 132.0,
+     "std": 25.11,
+     "p10": 97.0,
+     "p25": 112.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 57,
+     "max": 207
+    },
+    "recall@1": {
+     "mean": 62.76,
+     "min": 61.95,
+     "max": 63.58
+    },
+    "recall@5": {
+     "mean": 48.04,
+     "min": 47.41,
+     "max": 48.39
+    },
+    "recall@10": {
+     "mean": 42.37,
+     "min": 41.93,
+     "max": 42.6
+    }
+   },
+   {
+    "radius": 1,
+    "view": "umap15",
+    "label": "UMAP-2D n_neighbors=15",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 129.32,
+     "median": 132.0,
+     "std": 25.11,
+     "p10": 97.0,
+     "p25": 112.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 57,
+     "max": 207
+    },
+    "recall@1": {
+     "mean": 82.53,
+     "min": 81.95,
+     "max": 83.2
+    },
+    "recall@5": {
+     "mean": 77.21,
+     "min": 76.8,
+     "max": 77.43
+    },
+    "recall@10": {
+     "mean": 72.33,
+     "min": 71.32,
+     "max": 72.89
+    }
+   },
+   {
+    "radius": 1,
+    "view": "umap50",
+    "label": "UMAP-2D n_neighbors=50",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 129.32,
+     "median": 132.0,
+     "std": 25.11,
+     "p10": 97.0,
+     "p25": 112.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 57,
+     "max": 207
+    },
+    "recall@1": {
+     "mean": 74.47,
+     "min": 73.93,
+     "max": 75.01
+    },
+    "recall@5": {
+     "mean": 69.0,
+     "min": 68.3,
+     "max": 70.39
+    },
+    "recall@10": {
+     "mean": 65.35,
+     "min": 64.8,
+     "max": 66.3
+    }
+   },
+   {
+    "radius": 2,
+    "view": "som",
+    "label": "SOM 12\u00d715 torus",
+    "runs": "3 SOM seeds",
+    "candidates": {
+     "mean": 351.05,
+     "median": 356.0,
+     "std": 42.48,
+     "p10": 289.0,
+     "p25": 320.0,
+     "p75": 383.0,
+     "p90": 407.0,
+     "min": 223,
+     "max": 446
+    },
+    "recall@1": {
+     "mean": 82.71,
+     "min": 81.63,
+     "max": 83.58
+    },
+    "recall@5": {
+     "mean": 76.84,
+     "min": 76.59,
+     "max": 77.27
+    },
+    "recall@10": {
+     "mean": 72.95,
+     "min": 72.54,
+     "max": 73.15
+    }
+   },
+   {
+    "radius": 2,
+    "view": "pca",
+    "label": "PCA-2D",
+    "runs": "budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 351.05,
+     "median": 356.0,
+     "std": 42.48,
+     "p10": 289.0,
+     "p25": 320.0,
+     "p75": 383.0,
+     "p90": 407.0,
+     "min": 223,
+     "max": 446
+    },
+    "recall@1": {
+     "mean": 83.96,
+     "min": 83.58,
+     "max": 84.23
+    },
+    "recall@5": {
+     "mean": 71.93,
+     "min": 71.71,
+     "max": 72.07
+    },
+    "recall@10": {
+     "mean": 66.78,
+     "min": 66.47,
+     "max": 67.01
+    }
+   },
+   {
+    "radius": 2,
+    "view": "umap15",
+    "label": "UMAP-2D n_neighbors=15",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 351.05,
+     "median": 356.0,
+     "std": 42.48,
+     "p10": 289.0,
+     "p25": 320.0,
+     "p75": 383.0,
+     "p90": 407.0,
+     "min": 223,
+     "max": 446
+    },
+    "recall@1": {
+     "mean": 89.0,
+     "min": 88.62,
+     "max": 89.38
+    },
+    "recall@5": {
+     "mean": 84.77,
+     "min": 84.39,
+     "max": 84.98
+    },
+    "recall@10": {
+     "mean": 81.61,
+     "min": 81.34,
+     "max": 81.85
+    }
+   },
+   {
+    "radius": 2,
+    "view": "umap50",
+    "label": "UMAP-2D n_neighbors=50",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 351.05,
+     "median": 356.0,
+     "std": 42.48,
+     "p10": 289.0,
+     "p25": 320.0,
+     "p75": 383.0,
+     "p90": 407.0,
+     "min": 223,
+     "max": 446
+    },
+    "recall@1": {
+     "mean": 86.29,
+     "min": 85.69,
+     "max": 87.32
+    },
+    "recall@5": {
+     "mean": 81.77,
+     "min": 80.74,
+     "max": 82.61
+    },
+    "recall@10": {
+     "mean": 79.25,
+     "min": 78.44,
+     "max": 80.17
+    }
+   },
+   {
+    "radius": 3,
+    "view": "som",
+    "label": "SOM 12\u00d715 torus",
+    "runs": "3 SOM seeds",
+    "candidates": {
+     "mean": 677.37,
+     "median": 683.0,
+     "std": 56.25,
+     "p10": 594.4,
+     "p25": 642.0,
+     "p75": 720.0,
+     "p90": 749.0,
+     "min": 539,
+     "max": 799
+    },
+    "recall@1": {
+     "mean": 86.13,
+     "min": 84.72,
+     "max": 88.13
+    },
+    "recall@5": {
+     "mean": 82.16,
+     "min": 81.63,
+     "max": 83.15
+    },
+    "recall@10": {
+     "mean": 79.23,
+     "min": 78.52,
+     "max": 80.2
+    }
+   },
+   {
+    "radius": 3,
+    "view": "pca",
+    "label": "PCA-2D",
+    "runs": "budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 677.37,
+     "median": 683.0,
+     "std": 56.25,
+     "p10": 594.4,
+     "p25": 642.0,
+     "p75": 720.0,
+     "p90": 749.0,
+     "min": 539,
+     "max": 799
+    },
+    "recall@1": {
+     "mean": 93.17,
+     "min": 93.01,
+     "max": 93.5
+    },
+    "recall@5": {
+     "mean": 87.17,
+     "min": 86.93,
+     "max": 87.48
+    },
+    "recall@10": {
+     "mean": 83.76,
+     "min": 83.53,
+     "max": 84.08
+    }
+   },
+   {
+    "radius": 3,
+    "view": "umap15",
+    "label": "UMAP-2D n_neighbors=15",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 677.37,
+     "median": 683.0,
+     "std": 56.25,
+     "p10": 594.4,
+     "p25": 642.0,
+     "p75": 720.0,
+     "p90": 749.0,
+     "min": 539,
+     "max": 799
+    },
+    "recall@1": {
+     "mean": 93.37,
+     "min": 93.33,
+     "max": 93.44
+    },
+    "recall@5": {
+     "mean": 90.74,
+     "min": 90.55,
+     "max": 90.91
+    },
+    "recall@10": {
+     "mean": 88.58,
+     "min": 88.19,
+     "max": 88.99
+    }
+   },
+   {
+    "radius": 3,
+    "view": "umap50",
+    "label": "UMAP-2D n_neighbors=50",
+    "runs": "3 UMAP seeds \u00d7 budgets of 3 SOM seeds",
+    "candidates": {
+     "mean": 677.37,
+     "median": 683.0,
+     "std": 56.25,
+     "p10": 594.4,
+     "p25": 642.0,
+     "p75": 720.0,
+     "p90": 749.0,
+     "min": 539,
+     "max": 799
+    },
+    "recall@1": {
+     "mean": 92.97,
+     "min": 92.52,
+     "max": 93.39
+    },
+    "recall@5": {
+     "mean": 89.65,
+     "min": 89.39,
+     "max": 90.03
+    },
+    "recall@10": {
+     "mean": 88.16,
+     "min": 87.94,
+     "max": 88.47
+    }
+   }
+  ],
+  "paired_with_reference_som": [
+   {
+    "radius": 0,
+    "view": "pca",
+    "k": 1,
+    "view_better": 17,
+    "equal": 357,
+    "som_better": 241
+   },
+   {
+    "radius": 0,
+    "view": "pca",
+    "k": 5,
+    "view_better": 27,
+    "equal": 155,
+    "som_better": 433
+   },
+   {
+    "radius": 0,
+    "view": "pca",
+    "k": 10,
+    "view_better": 24,
+    "equal": 95,
+    "som_better": 496
+   },
+   {
+    "radius": 0,
+    "view": "umap15",
+    "k": 1,
+    "view_better": 70,
+    "equal": 457,
+    "som_better": 88
+   },
+   {
+    "radius": 0,
+    "view": "umap15",
+    "k": 5,
+    "view_better": 193,
+    "equal": 251,
+    "som_better": 171
+   },
+   {
+    "radius": 0,
+    "view": "umap15",
+    "k": 10,
+    "view_better": 227,
+    "equal": 185,
+    "som_better": 203
+   },
+   {
+    "radius": 0,
+    "view": "umap50",
+    "k": 1,
+    "view_better": 28,
+    "equal": 401,
+    "som_better": 186
+   },
+   {
+    "radius": 0,
+    "view": "umap50",
+    "k": 5,
+    "view_better": 77,
+    "equal": 229,
+    "som_better": 309
+   },
+   {
+    "radius": 0,
+    "view": "umap50",
+    "k": 10,
+    "view_better": 108,
+    "equal": 151,
+    "som_better": 356
+   },
+   {
+    "radius": 1,
+    "view": "pca",
+    "k": 1,
+    "view_better": 54,
+    "equal": 426,
+    "som_better": 135
+   },
+   {
+    "radius": 1,
+    "view": "pca",
+    "k": 5,
+    "view_better": 101,
+    "equal": 185,
+    "som_better": 329
+   },
+   {
+    "radius": 1,
+    "view": "pca",
+    "k": 10,
+    "view_better": 110,
+    "equal": 119,
+    "som_better": 386
+   },
+   {
+    "radius": 1,
+    "view": "umap15",
+    "k": 1,
+    "view_better": 83,
+    "equal": 488,
+    "som_better": 44
+   },
+   {
+    "radius": 1,
+    "view": "umap15",
+    "k": 5,
+    "view_better": 209,
+    "equal": 318,
+    "som_better": 88
+   },
+   {
+    "radius": 1,
+    "view": "umap15",
+    "k": 10,
+    "view_better": 286,
+    "equal": 220,
+    "som_better": 109
+   },
+   {
+    "radius": 1,
+    "view": "umap50",
+    "k": 1,
+    "view_better": 65,
+    "equal": 479,
+    "som_better": 71
+   },
+   {
+    "radius": 1,
+    "view": "umap50",
+    "k": 5,
+    "view_better": 155,
+    "equal": 309,
+    "som_better": 151
+   },
+   {
+    "radius": 1,
+    "view": "umap50",
+    "k": 10,
+    "view_better": 225,
+    "equal": 211,
+    "som_better": 179
+   },
+   {
+    "radius": 2,
+    "view": "pca",
+    "k": 1,
+    "view_better": 66,
+    "equal": 487,
+    "som_better": 62
+   },
+   {
+    "radius": 2,
+    "view": "pca",
+    "k": 5,
+    "view_better": 141,
+    "equal": 266,
+    "som_better": 208
+   },
+   {
+    "radius": 2,
+    "view": "pca",
+    "k": 10,
+    "view_better": 188,
+    "equal": 158,
+    "som_better": 269
+   },
+   {
+    "radius": 2,
+    "view": "umap15",
+    "k": 1,
+    "view_better": 75,
+    "equal": 500,
+    "som_better": 40
+   },
+   {
+    "radius": 2,
+    "view": "umap15",
+    "k": 5,
+    "view_better": 194,
+    "equal": 335,
+    "som_better": 86
+   },
+   {
+    "radius": 2,
+    "view": "umap15",
+    "k": 10,
+    "view_better": 264,
+    "equal": 246,
+    "som_better": 105
+   },
+   {
+    "radius": 2,
+    "view": "umap50",
+    "k": 1,
+    "view_better": 71,
+    "equal": 500,
+    "som_better": 44
+   },
+   {
+    "radius": 2,
+    "view": "umap50",
+    "k": 5,
+    "view_better": 177,
+    "equal": 343,
+    "som_better": 95
+   },
+   {
+    "radius": 2,
+    "view": "umap50",
+    "k": 10,
+    "view_better": 251,
+    "equal": 244,
+    "som_better": 120
+   },
+   {
+    "radius": 3,
+    "view": "pca",
+    "k": 1,
+    "view_better": 68,
+    "equal": 528,
+    "som_better": 19
+   },
+   {
+    "radius": 3,
+    "view": "pca",
+    "k": 5,
+    "view_better": 178,
+    "equal": 333,
+    "som_better": 104
+   },
+   {
+    "radius": 3,
+    "view": "pca",
+    "k": 10,
+    "view_better": 245,
+    "equal": 216,
+    "som_better": 154
+   },
+   {
+    "radius": 3,
+    "view": "umap15",
+    "k": 1,
+    "view_better": 73,
+    "equal": 517,
+    "som_better": 25
+   },
+   {
+    "radius": 3,
+    "view": "umap15",
+    "k": 5,
+    "view_better": 193,
+    "equal": 369,
+    "som_better": 53
+   },
+   {
+    "radius": 3,
+    "view": "umap15",
+    "k": 10,
+    "view_better": 274,
+    "equal": 271,
+    "som_better": 70
+   },
+   {
+    "radius": 3,
+    "view": "umap50",
+    "k": 1,
+    "view_better": 72,
+    "equal": 521,
+    "som_better": 22
+   },
+   {
+    "radius": 3,
+    "view": "umap50",
+    "k": 5,
+    "view_better": 182,
+    "equal": 369,
+    "som_better": 64
+   },
+   {
+    "radius": 3,
+    "view": "umap50",
+    "k": 10,
+    "view_better": 274,
+    "equal": 262,
+    "som_better": 79
+   }
+  ],
+  "per_run": [
+   {
+    "view": "som",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 63.74,
+    "recall@5": 50.11,
+    "recall@10": 42.5
+   },
+   {
+    "view": "som",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 63.09,
+    "recall@5": 50.96,
+    "recall@10": 42.63
+   },
+   {
+    "view": "som",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 65.2,
+    "recall@5": 52.52,
+    "recall@10": 43.54
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 27.32,
+    "recall@5": 16.46,
+    "recall@10": 12.96
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 28.62,
+    "recall@5": 16.91,
+    "recall@10": 13.56
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 27.64,
+    "recall@5": 16.55,
+    "recall@10": 13.19
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 60.81,
+    "recall@5": 52.26,
+    "recall@10": 45.02
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 63.41,
+    "recall@5": 54.11,
+    "recall@10": 47.22
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 61.46,
+    "recall@5": 52.0,
+    "recall@10": 44.55
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 57.89,
+    "recall@5": 51.48,
+    "recall@10": 44.73
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 61.14,
+    "recall@5": 54.02,
+    "recall@10": 46.85
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 57.72,
+    "recall@5": 51.28,
+    "recall@10": 44.2
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 58.21,
+    "recall@5": 51.48,
+    "recall@10": 45.33
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 61.14,
+    "recall@5": 55.25,
+    "recall@10": 48.39
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 58.05,
+    "recall@5": 51.38,
+    "recall@10": 45.15
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 38.05,
+    "recall@5": 34.21,
+    "recall@10": 30.57
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 41.46,
+    "recall@5": 36.68,
+    "recall@10": 32.81
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 38.86,
+    "recall@5": 33.66,
+    "recall@10": 30.31
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 42.76,
+    "recall@5": 36.65,
+    "recall@10": 32.81
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 42.11,
+    "recall@5": 37.53,
+    "recall@10": 33.98
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 41.95,
+    "recall@5": 36.2,
+    "recall@10": 32.41
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.31,
+     "median": 17.0,
+     "std": 7.41,
+     "p10": 10.4,
+     "p25": 13.0,
+     "p75": 21.0,
+     "p90": 27.0,
+     "min": 0,
+     "max": 43
+    },
+    "recall@1": 39.35,
+    "recall@5": 34.02,
+    "recall@10": 30.24
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 0,
+    "candidates": {
+     "mean": 20.13,
+     "median": 19.0,
+     "std": 8.5,
+     "p10": 10.0,
+     "p25": 14.0,
+     "p75": 27.0,
+     "p90": 31.0,
+     "min": 0,
+     "max": 40
+    },
+    "recall@1": 41.46,
+    "recall@5": 36.49,
+    "recall@10": 32.76
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 0,
+    "candidates": {
+     "mean": 18.52,
+     "median": 18.0,
+     "std": 7.23,
+     "p10": 9.4,
+     "p25": 13.0,
+     "p75": 24.0,
+     "p90": 28.2,
+     "min": 0,
+     "max": 33
+    },
+    "recall@1": 39.51,
+    "recall@5": 34.18,
+    "recall@10": 30.39
+   },
+   {
+    "view": "som",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 76.75,
+    "recall@5": 68.98,
+    "recall@10": 63.38
+   },
+   {
+    "view": "som",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 74.47,
+    "recall@5": 68.1,
+    "recall@10": 62.6
+   },
+   {
+    "view": "som",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 75.93,
+    "recall@5": 68.42,
+    "recall@10": 63.35
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 63.58,
+    "recall@5": 48.33,
+    "recall@10": 42.59
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 62.76,
+    "recall@5": 47.41,
+    "recall@10": 41.93
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 61.95,
+    "recall@5": 48.39,
+    "recall@10": 42.6
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 83.09,
+    "recall@5": 77.37,
+    "recall@10": 72.89
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 83.25,
+    "recall@5": 77.37,
+    "recall@10": 72.78
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 83.25,
+    "recall@5": 77.56,
+    "recall@10": 72.99
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 82.6,
+    "recall@5": 77.01,
+    "recall@10": 71.43
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 82.44,
+    "recall@5": 76.81,
+    "recall@10": 71.24
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 82.28,
+    "recall@5": 76.59,
+    "recall@10": 71.3
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 82.28,
+    "recall@5": 77.43,
+    "recall@10": 72.78
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 81.79,
+    "recall@5": 77.33,
+    "recall@10": 72.78
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 81.79,
+    "recall@5": 77.43,
+    "recall@10": 72.81
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 75.77,
+    "recall@5": 68.42,
+    "recall@10": 65.06
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 74.47,
+    "recall@5": 68.29,
+    "recall@10": 64.8
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 74.8,
+    "recall@5": 68.23,
+    "recall@10": 65.01
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 73.98,
+    "recall@5": 70.28,
+    "recall@10": 66.13
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 74.15,
+    "recall@5": 70.47,
+    "recall@10": 66.28
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 73.66,
+    "recall@5": 70.41,
+    "recall@10": 66.5
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 1,
+    "candidates": {
+     "mean": 131.26,
+     "median": 134.0,
+     "std": 27.12,
+     "p10": 96.0,
+     "p25": 113.0,
+     "p75": 148.5,
+     "p90": 160.0,
+     "min": 67,
+     "max": 205
+    },
+    "recall@1": 74.15,
+    "recall@5": 68.26,
+    "recall@10": 64.89
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 1,
+    "candidates": {
+     "mean": 127.74,
+     "median": 129.0,
+     "std": 23.9,
+     "p10": 98.0,
+     "p25": 115.0,
+     "p75": 144.0,
+     "p90": 158.0,
+     "min": 57,
+     "max": 192
+    },
+    "recall@1": 74.63,
+    "recall@5": 68.29,
+    "recall@10": 64.94
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 1,
+    "candidates": {
+     "mean": 128.97,
+     "median": 132.0,
+     "std": 24.05,
+     "p10": 97.0,
+     "p25": 107.0,
+     "p75": 147.0,
+     "p90": 159.0,
+     "min": 60,
+     "max": 207
+    },
+    "recall@1": 74.63,
+    "recall@5": 68.36,
+    "recall@10": 64.57
+   },
+   {
+    "view": "som",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 82.93,
+    "recall@5": 76.65,
+    "recall@10": 72.54
+   },
+   {
+    "view": "som",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 81.63,
+    "recall@5": 77.27,
+    "recall@10": 73.15
+   },
+   {
+    "view": "som",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 83.58,
+    "recall@5": 76.59,
+    "recall@10": 73.15
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 83.58,
+    "recall@5": 72.0,
+    "recall@10": 67.01
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 84.23,
+    "recall@5": 72.07,
+    "recall@10": 66.86
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 84.07,
+    "recall@5": 71.71,
+    "recall@10": 66.47
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 88.62,
+    "recall@5": 84.52,
+    "recall@10": 81.67
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 88.46,
+    "recall@5": 84.29,
+    "recall@10": 81.69
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 88.78,
+    "recall@5": 84.36,
+    "recall@10": 81.54
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 89.43,
+    "recall@5": 85.17,
+    "recall@10": 81.5
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 89.59,
+    "recall@5": 84.98,
+    "recall@10": 81.4
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 89.11,
+    "recall@5": 84.78,
+    "recall@10": 81.11
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 88.94,
+    "recall@5": 85.07,
+    "recall@10": 81.87
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 89.11,
+    "recall@5": 84.85,
+    "recall@10": 81.85
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 88.94,
+    "recall@5": 84.91,
+    "recall@10": 81.84
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 87.32,
+    "recall@5": 82.08,
+    "recall@10": 79.27
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 87.32,
+    "recall@5": 82.05,
+    "recall@10": 79.12
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 87.32,
+    "recall@5": 81.72,
+    "recall@10": 78.98
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 86.02,
+    "recall@5": 82.73,
+    "recall@10": 80.26
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 85.85,
+    "recall@5": 82.6,
+    "recall@10": 80.13
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 85.2,
+    "recall@5": 82.5,
+    "recall@10": 80.13
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 2,
+    "candidates": {
+     "mean": 354.23,
+     "median": 355.0,
+     "std": 43.07,
+     "p10": 299.0,
+     "p25": 321.0,
+     "p75": 384.5,
+     "p90": 413.0,
+     "min": 246,
+     "max": 434
+    },
+    "recall@1": 85.85,
+    "recall@5": 80.72,
+    "recall@10": 78.42
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.12,
+     "median": 357.0,
+     "std": 36.79,
+     "p10": 294.0,
+     "p25": 325.0,
+     "p75": 377.0,
+     "p90": 392.0,
+     "min": 223,
+     "max": 410
+    },
+    "recall@1": 85.85,
+    "recall@5": 80.68,
+    "recall@10": 78.5
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 2,
+    "candidates": {
+     "mean": 349.79,
+     "median": 355.0,
+     "std": 46.81,
+     "p10": 284.0,
+     "p25": 313.0,
+     "p75": 385.0,
+     "p90": 410.0,
+     "min": 261,
+     "max": 446
+    },
+    "recall@1": 85.85,
+    "recall@5": 80.81,
+    "recall@10": 78.41
+   },
+   {
+    "view": "som",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 85.53,
+    "recall@5": 81.63,
+    "recall@10": 78.52
+   },
+   {
+    "view": "som",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 84.72,
+    "recall@5": 83.15,
+    "recall@10": 80.2
+   },
+   {
+    "view": "som",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 88.13,
+    "recall@5": 81.69,
+    "recall@10": 78.96
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.5,
+    "recall@5": 87.48,
+    "recall@10": 84.08
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 93.01,
+    "recall@5": 86.93,
+    "recall@10": 83.53
+   },
+   {
+    "view": "pca",
+    "seed": null,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.01,
+    "recall@5": 87.09,
+    "recall@10": 83.67
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.33,
+    "recall@5": 90.89,
+    "recall@10": 89.17
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 93.33,
+    "recall@5": 90.76,
+    "recall@10": 88.86
+   },
+   {
+    "view": "umap15",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.33,
+    "recall@5": 90.63,
+    "recall@10": 88.93
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.5,
+    "recall@5": 90.99,
+    "recall@10": 88.37
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 93.33,
+    "recall@5": 90.76,
+    "recall@10": 88.05
+   },
+   {
+    "view": "umap15",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.5,
+    "recall@5": 90.99,
+    "recall@10": 88.16
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.5,
+    "recall@5": 90.6,
+    "recall@10": 88.81
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 93.33,
+    "recall@5": 90.47,
+    "recall@10": 88.37
+   },
+   {
+    "view": "umap15",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.17,
+    "recall@5": 90.57,
+    "recall@10": 88.54
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.66,
+    "recall@5": 89.69,
+    "recall@10": 88.24
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 93.33,
+    "recall@5": 89.53,
+    "recall@10": 88.08
+   },
+   {
+    "view": "umap50",
+    "seed": 42,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.17,
+    "recall@5": 89.43,
+    "recall@10": 87.93
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 93.01,
+    "recall@5": 90.08,
+    "recall@10": 88.57
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 92.85,
+    "recall@5": 90.11,
+    "recall@10": 88.52
+   },
+   {
+    "view": "umap50",
+    "seed": 43,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 93.17,
+    "recall@5": 89.89,
+    "recall@10": 88.31
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 42,
+    "radius": 3,
+    "candidates": {
+     "mean": 685.75,
+     "median": 687.0,
+     "std": 56.43,
+     "p10": 605.0,
+     "p25": 650.0,
+     "p75": 728.0,
+     "p90": 757.0,
+     "min": 539,
+     "max": 778
+    },
+    "recall@1": 92.36,
+    "recall@5": 89.59,
+    "recall@10": 88.16
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 43,
+    "radius": 3,
+    "candidates": {
+     "mean": 672.09,
+     "median": 679.0,
+     "std": 50.81,
+     "p10": 595.0,
+     "p25": 644.5,
+     "p75": 705.5,
+     "p90": 733.0,
+     "min": 543,
+     "max": 767
+    },
+    "recall@1": 92.52,
+    "recall@5": 89.37,
+    "recall@10": 87.92
+   },
+   {
+    "view": "umap50",
+    "seed": 44,
+    "som_seed": 44,
+    "radius": 3,
+    "candidates": {
+     "mean": 674.27,
+     "median": 679.0,
+     "std": 60.15,
+     "p10": 592.0,
+     "p25": 621.0,
+     "p75": 726.0,
+     "p90": 753.8,
+     "min": 548,
+     "max": 799
+    },
+    "recall@1": 92.68,
+    "recall@5": 89.2,
+    "recall@10": 87.74
+   }
+  ],
+  "curve": [
+   {
+    "label": "SOM, radius 0\u20133",
+    "color": "#257de0",
+    "line": true,
+    "marker": true,
+    "points": [
+     {
+      "x_pct": 0.7725231035874232,
+      "label": "r=0",
+      "recall@1": 64.01084010840108,
+      "recall@5": 51.19783197831978,
+      "recall@10": 42.894308943089435
+     },
+     {
+      "x_pct": 5.261355542766168,
+      "label": "r=1",
+      "recall@1": 75.71815718157181,
+      "recall@5": 68.49864498644986,
+      "recall@10": 63.11111111111111
+     },
+     {
+      "x_pct": 14.281754615756086,
+      "label": "r=2",
+      "recall@1": 82.710027100271,
+      "recall@5": 76.83468834688348,
+      "recall@10": 72.94850948509485
+     },
+     {
+      "x_pct": 27.557866465564576,
+      "label": "r=3",
+      "recall@1": 86.12466124661246,
+      "recall@5": 82.15718157181573,
+      "recall@10": 79.22493224932249
+     }
+    ]
+   },
+   {
+    "label": "PCA-2D",
+    "color": "#f47230",
+    "line": true,
+    "marker": false,
+    "points": [
+     {
+      "x_pct": 0.04068348250610252,
+      "label": "1 candidates",
+      "recall@1": 9.11,
+      "recall@5": 2.47,
+      "recall@10": 1.48
+     },
+     {
+      "x_pct": 0.08136696501220504,
+      "label": "2 candidates",
+      "recall@1": 11.38,
+      "recall@5": 3.93,
+      "recall@10": 2.46
+     },
+     {
+      "x_pct": 0.12205044751830757,
+      "label": "3 candidates",
+      "recall@1": 12.85,
+      "recall@5": 4.81,
+      "recall@10": 3.19
+     },
+     {
+      "x_pct": 0.20341741253051263,
+      "label": "5 candidates",
+      "recall@1": 15.12,
+      "recall@5": 6.89,
+      "recall@10": 4.73
+     },
+     {
+      "x_pct": 0.2847843775427177,
+      "label": "7 candidates",
+      "recall@1": 18.86,
+      "recall@5": 8.88,
+      "recall@10": 6.15
+     },
+     {
+      "x_pct": 0.40683482506102525,
+      "label": "10 candidates",
+      "recall@1": 20.81,
+      "recall@5": 10.96,
+      "recall@10": 7.9
+     },
+     {
+      "x_pct": 0.6102522375915378,
+      "label": "15 candidates",
+      "recall@1": 25.53,
+      "recall@5": 14.37,
+      "recall@10": 10.62
+     },
+     {
+      "x_pct": 0.8136696501220505,
+      "label": "20 candidates",
+      "recall@1": 29.27,
+      "recall@5": 17.53,
+      "recall@10": 13.56
+     },
+     {
+      "x_pct": 1.2205044751830756,
+      "label": "30 candidates",
+      "recall@1": 33.66,
+      "recall@5": 22.15,
+      "recall@10": 17.84
+     },
+     {
+      "x_pct": 2.034174125305126,
+      "label": "50 candidates",
+      "recall@1": 41.3,
+      "recall@5": 29.33,
+      "recall@10": 24.37
+     },
+     {
+      "x_pct": 2.8478437754271764,
+      "label": "70 candidates",
+      "recall@1": 49.11,
+      "recall@5": 36.26,
+      "recall@10": 30.68
+     },
+     {
+      "x_pct": 4.068348250610252,
+      "label": "100 candidates",
+      "recall@1": 58.21,
+      "recall@5": 43.45,
+      "recall@10": 37.84
+     },
+     {
+      "x_pct": 6.102522375915378,
+      "label": "150 candidates",
+      "recall@1": 65.53,
+      "recall@5": 51.77,
+      "recall@10": 46.31
+     },
+     {
+      "x_pct": 8.136696501220504,
+      "label": "200 candidates",
+      "recall@1": 72.2,
+      "recall@5": 58.37,
+      "recall@10": 52.7
+     },
+     {
+      "x_pct": 12.205044751830757,
+      "label": "300 candidates",
+      "recall@1": 80.65,
+      "recall@5": 68.16,
+      "recall@10": 62.91
+     },
+     {
+      "x_pct": 20.34174125305126,
+      "label": "500 candidates",
+      "recall@1": 89.59,
+      "recall@5": 80.46,
+      "recall@10": 75.97
+     },
+     {
+      "x_pct": 28.478437754271766,
+      "label": "700 candidates",
+      "recall@1": 93.33,
+      "recall@5": 87.67,
+      "recall@10": 84.33
+     },
+     {
+      "x_pct": 40.68348250610252,
+      "label": "1000 candidates",
+      "recall@1": 97.72,
+      "recall@5": 93.43,
+      "recall@10": 91.46
+     },
+     {
+      "x_pct": 61.02522375915378,
+      "label": "1500 candidates",
+      "recall@1": 99.02,
+      "recall@5": 97.53,
+      "recall@10": 97.14
+     },
+     {
+      "x_pct": 100.0,
+      "label": "2458 candidates",
+      "recall@1": 100.0,
+      "recall@5": 100.0,
+      "recall@10": 100.0
+     }
+    ]
+   },
+   {
+    "label": "UMAP-2D n=15",
+    "color": "#00b894",
+    "line": true,
+    "marker": false,
+    "points": [
+     {
+      "x_pct": 0.04068348250610252,
+      "label": "1 candidates",
+      "recall@1": 8.783333333333333,
+      "recall@5": 5.216666666666667,
+      "recall@10": 3.75
+     },
+     {
+      "x_pct": 0.08136696501220504,
+      "label": "2 candidates",
+      "recall@1": 15.61,
+      "recall@5": 9.82,
+      "recall@10": 7.466666666666666
+     },
+     {
+      "x_pct": 0.12205044751830757,
+      "label": "3 candidates",
+      "recall@1": 21.683333333333334,
+      "recall@5": 14.873333333333335,
+      "recall@10": 11.326666666666666
+     },
+     {
+      "x_pct": 0.20341741253051263,
+      "label": "5 candidates",
+      "recall@1": 30.840000000000003,
+      "recall@5": 23.956666666666667,
+      "recall@10": 18.396666666666665
+     },
+     {
+      "x_pct": 0.2847843775427177,
+      "label": "7 candidates",
+      "recall@1": 39.946666666666665,
+      "recall@5": 31.860000000000003,
+      "recall@10": 25.036666666666665
+     },
+     {
+      "x_pct": 0.40683482506102525,
+      "label": "10 candidates",
+      "recall@1": 49.0,
+      "recall@5": 40.803333333333335,
+      "recall@10": 33.39666666666667
+     },
+     {
+      "x_pct": 0.6102522375915378,
+      "label": "15 candidates",
+      "recall@1": 58.42666666666667,
+      "recall@5": 50.10333333333333,
+      "recall@10": 42.666666666666664
+     },
+     {
+      "x_pct": 0.8136696501220505,
+      "label": "20 candidates",
+      "recall@1": 62.98,
+      "recall@5": 55.673333333333325,
+      "recall@10": 48.370000000000005
+     },
+     {
+      "x_pct": 1.2205044751830756,
+      "label": "30 candidates",
+      "recall@1": 68.83666666666666,
+      "recall@5": 62.51333333333333,
+      "recall@10": 55.51333333333333
+     },
+     {
+      "x_pct": 2.034174125305126,
+      "label": "50 candidates",
+      "recall@1": 74.14666666666666,
+      "recall@5": 68.30666666666667,
+      "recall@10": 62.03666666666667
+     },
+     {
+      "x_pct": 2.8478437754271764,
+      "label": "70 candidates",
+      "recall@1": 77.56333333333333,
+      "recall@5": 71.60000000000001,
+      "recall@10": 66.0
+     },
+     {
+      "x_pct": 4.068348250610252,
+      "label": "100 candidates",
+      "recall@1": 80.59666666666668,
+      "recall@5": 75.0,
+      "recall@10": 69.6
+     },
+     {
+      "x_pct": 6.102522375915378,
+      "label": "150 candidates",
+      "recall@1": 83.30666666666667,
+      "recall@5": 78.15666666666667,
+      "recall@10": 73.37333333333333
+     },
+     {
+      "x_pct": 8.136696501220504,
+      "label": "200 candidates",
+      "recall@1": 84.55666666666666,
+      "recall@5": 80.18333333333334,
+      "recall@10": 76.04
+     },
+     {
+      "x_pct": 12.205044751830757,
+      "label": "300 candidates",
+      "recall@1": 87.53333333333335,
+      "recall@5": 83.08999999999999,
+      "recall@10": 79.76666666666667
+     },
+     {
+      "x_pct": 20.34174125305126,
+      "label": "500 candidates",
+      "recall@1": 91.43666666666667,
+      "recall@5": 87.71666666666665,
+      "recall@10": 85.08666666666666
+     },
+     {
+      "x_pct": 28.478437754271766,
+      "label": "700 candidates",
+      "recall@1": 93.39,
+      "recall@5": 90.79666666666667,
+      "recall@10": 88.71
+     },
+     {
+      "x_pct": 40.68348250610252,
+      "label": "1000 candidates",
+      "recall@1": 96.09666666666668,
+      "recall@5": 94.29666666666667,
+      "recall@10": 92.78666666666668
+     },
+     {
+      "x_pct": 61.02522375915378,
+      "label": "1500 candidates",
+      "recall@1": 98.48,
+      "recall@5": 97.38666666666666,
+      "recall@10": 96.72000000000001
+     },
+     {
+      "x_pct": 100.0,
+      "label": "2458 candidates",
+      "recall@1": 100.0,
+      "recall@5": 100.0,
+      "recall@10": 100.0
+     }
+    ]
+   },
+   {
+    "label": "UMAP-2D n=50",
+    "color": "#f2a600",
+    "line": true,
+    "marker": false,
+    "points": [
+     {
+      "x_pct": 0.04068348250610252,
+      "label": "1 candidates",
+      "recall@1": 3.3066666666666666,
+      "recall@5": 2.3966666666666665,
+      "recall@10": 1.9366666666666665
+     },
+     {
+      "x_pct": 0.08136696501220504,
+      "label": "2 candidates",
+      "recall@1": 6.176666666666667,
+      "recall@5": 4.78,
+      "recall@10": 3.9899999999999998
+     },
+     {
+      "x_pct": 0.12205044751830757,
+      "label": "3 candidates",
+      "recall@1": 9.65,
+      "recall@5": 7.359999999999999,
+      "recall@10": 6.096666666666667
+     },
+     {
+      "x_pct": 0.20341741253051263,
+      "label": "5 candidates",
+      "recall@1": 15.99,
+      "recall@5": 12.51,
+      "recall@10": 10.59
+     },
+     {
+      "x_pct": 0.2847843775427177,
+      "label": "7 candidates",
+      "recall@1": 21.516666666666666,
+      "recall@5": 17.76,
+      "recall@10": 15.063333333333333
+     },
+     {
+      "x_pct": 0.40683482506102525,
+      "label": "10 candidates",
+      "recall@1": 28.833333333333332,
+      "recall@5": 23.97,
+      "recall@10": 20.80333333333333
+     },
+     {
+      "x_pct": 0.6102522375915378,
+      "label": "15 candidates",
+      "recall@1": 36.15,
+      "recall@5": 31.563333333333333,
+      "recall@10": 28.03
+     },
+     {
+      "x_pct": 0.8136696501220505,
+      "label": "20 candidates",
+      "recall@1": 42.656666666666666,
+      "recall@5": 37.45333333333334,
+      "recall@10": 33.846666666666664
+     },
+     {
+      "x_pct": 1.2205044751830756,
+      "label": "30 candidates",
+      "recall@1": 50.84333333333333,
+      "recall@5": 45.21666666666667,
+      "recall@10": 41.29333333333333
+     },
+     {
+      "x_pct": 2.034174125305126,
+      "label": "50 candidates",
+      "recall@1": 59.56999999999999,
+      "recall@5": 54.410000000000004,
+      "recall@10": 50.623333333333335
+     },
+     {
+      "x_pct": 2.8478437754271764,
+      "label": "70 candidates",
+      "recall@1": 65.14999999999999,
+      "recall@5": 59.85666666666666,
+      "recall@10": 56.14666666666667
+     },
+     {
+      "x_pct": 4.068348250610252,
+      "label": "100 candidates",
+      "recall@1": 70.73333333333333,
+      "recall@5": 65.09333333333333,
+      "recall@10": 61.36666666666667
+     },
+     {
+      "x_pct": 6.102522375915378,
+      "label": "150 candidates",
+      "recall@1": 75.71666666666667,
+      "recall@5": 70.68666666666667,
+      "recall@10": 67.03333333333335
+     },
+     {
+      "x_pct": 8.136696501220504,
+      "label": "200 candidates",
+      "recall@1": 79.46000000000001,
+      "recall@5": 74.38666666666667,
+      "recall@10": 71.07333333333334
+     },
+     {
+      "x_pct": 12.205044751830757,
+      "label": "300 candidates",
+      "recall@1": 84.39,
+      "recall@5": 79.46666666666665,
+      "recall@10": 76.58333333333333
+     },
+     {
+      "x_pct": 20.34174125305126,
+      "label": "500 candidates",
+      "recall@1": 89.21333333333332,
+      "recall@5": 85.47333333333334,
+      "recall@10": 83.69
+     },
+     {
+      "x_pct": 28.478437754271766,
+      "label": "700 candidates",
+      "recall@1": 93.00666666666666,
+      "recall@5": 89.88666666666666,
+      "recall@10": 88.39333333333332
+     },
+     {
+      "x_pct": 40.68348250610252,
+      "label": "1000 candidates",
+      "recall@1": 95.77,
+      "recall@5": 93.71333333333332,
+      "recall@10": 92.82666666666667
+     },
+     {
+      "x_pct": 61.02522375915378,
+      "label": "1500 candidates",
+      "recall@1": 98.42666666666666,
+      "recall@5": 97.53666666666668,
+      "recall@10": 97.15333333333335
+     },
+     {
+      "x_pct": 100.0,
+      "label": "2458 candidates",
+      "recall@1": 100.0,
+      "recall@5": 100.0,
+      "recall@10": 100.0
+     }
+    ]
+   },
+   {
+    "label": "K-means (1, 2, 5 clusters)",
+    "color": "#6a4ce2",
+    "line": false,
+    "marker": true,
+    "points": [
+     {
+      "x_pct": 2.91,
+      "label": "1 cluster",
+      "recall@1": 67.15,
+      "recall@5": 58.5,
+      "recall@10": 50.23
+     },
+     {
+      "x_pct": 6.6,
+      "label": "2 clusters",
+      "recall@1": 79.51,
+      "recall@5": 71.09,
+      "recall@10": 63.85
+     },
+     {
+      "x_pct": 16.93,
+      "label": "5 clusters",
+      "recall@1": 89.27,
+      "recall@5": 82.99,
+      "recall@10": 77.95
+     }
+    ]
+   },
+   {
+    "label": "Shuffled SOM grid, r=1",
+    "color": "#ee7fac",
+    "line": false,
+    "marker": true,
+    "points": [
+     {
+      "x_pct": 5.17,
+      "label": "50 permutations",
+      "recall@1": 65.34,
+      "recall@5": 52.45,
+      "recall@10": 45.21
+     }
+    ]
+   }
+  ]
+ },
+ "build_seconds": 215.1,
+ "page": {
+  "index_html_bytes": 873224,
+  "molecule_svgs": 3073,
+  "molecule_svg_bytes": 43239739
+ }
+}

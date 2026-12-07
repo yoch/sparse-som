@@ -29,8 +29,8 @@
     "std": 0.3,
     "threads": 2,
     "train_time_s": 0.288,
-    "wall_time_s": 0.3,
-    "peak_rss_mb": 10.2,
+    "wall_time_s": 0.298,
+    "peak_rss_mb": 10.1,
     "peak_rss_scope": "sparse-bsom process only (VmHWM)",
     "machine": "Linux x86_64, 4 CPUs",
     "occupied_cells": 176,
@@ -118,8 +118,8 @@
       "recall@5": 82.99,
       "recall@10": 77.95
     },
-    "pca2d_win_plus_8nbr": {
-      "mean_candidates": 125.6,
+    "pca2d_quantile_grid_win_plus_8nbr": {
+      "mean_candidates": 125.7,
       "median_candidates": 124.0,
       "cand_frac_pct": 5.11,
       "recall@1": 56.1,
