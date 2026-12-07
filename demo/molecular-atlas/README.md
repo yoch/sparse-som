@@ -170,14 +170,19 @@ The results above come from the **reference run**, committed in [`comparison.jso
 | CI `pages` 47790195611 | same | `3804a86` | identical | identical | identical |
 | CI `pages` 47798425251 | same | `086d03b` | identical | identical | identical |
 | CI `pages` 47800660098 | same | `f21bbd5` (#46) | identical | identical | **different** |
-| CI `pages` 47806005866 | same | `c5b3998` (#47) | identical | identical | **different**, same values as 47800660098 |
+| CI `pages` 47806005866 | same | `c5b3998` (#47) | identical | identical | **different** |
+| CI `pages` 47812937129 | same | `0c8d5c0` (#44) | identical | identical | identical |
+| CI `pages` 47813127262 | same | `4d22a5e` (#46) | identical | identical | **different** |
+| CI `pages` 47814709252 | same | `a6fac7e` (#47) | identical | identical | identical |
 
-**In the two differing runs:**
+The three differing runs give the same values as one another.
+
+**In the differing runs:**
 - all six UMAP runs differ (n=15 and n=50, seeds 42, 43 and 44);
 - the SOM and PCA results, the IDs, the fingerprints and the split are the same as in the reference;
 - some examples, in % of recall:
 
-| View, radius, k | Reference | CI 47800660098 and 47806005866 |
+| View, radius, k | Reference | Differing CI runs |
 | --- | ---: | ---: |
 | UMAP n=15, r=0, Recall@1 | 59.98 | 58.61 |
 | UMAP n=15, r=1, Recall@10 | 72.33 | 72.10 |
@@ -187,12 +192,13 @@ The results above come from the **reference run**, committed in [`comparison.jso
 | PCA-2D, r=3, Recall@1 | 93.17 | 93.17 |
 | UMAP n=15, r=3, Recall@1 | 93.37 | 93.14 |
 
-In those runs, PCA-2D is ahead of UMAP n=15 at r=3 for Recall@1 (93.17 against 93.14). "UMAP n=15 is the best view from r=1 on, at every k" therefore holds in the reference run, not in every run. The SOM's position against UMAP n=15 is the same in all these runs: ahead only at r=0 for Recall@1.
+In the differing runs, PCA-2D is ahead of UMAP n=15 at r=3 for Recall@1 (93.17 against 93.14). "UMAP n=15 is the best view from r=1 on, at every k" therefore holds in the reference run, not in every run. The SOM's position against UMAP n=15 is the same in all these runs: ahead only at r=0 for Recall@1.
 
 **Cause: not established.**
 - The recorded package versions are the same in all these runs.
 - The runner platform string is the same in the CI runs that reproduce the reference and in those that do not.
 - The atlas code of `2ad13f3`, the same as in `c5b3998`, reproduces the reference locally.
+- The #47 code gave the variant values at `c5b3998` and the reference values at `a6fac7e`. Between these two commits, the computation code (`build_atlas.py`, `projections.py`) did not change. What did change is the page template and the alias bookkeeping of `molecules.py`, which leaves the historical records identical; the `data` hashes are the same.
 - So neither the recorded versions, nor the platform string, nor the code alone separates the runs. The comparison does not record the runner's CPU model or numba's threading layer.
 
 UMAP runs on one thread with a fixed `random_state` here, but its exact results can still depend on the environment. The committed reference is kept as it is, with this provenance.
