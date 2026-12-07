@@ -24,6 +24,8 @@ The catalogue is this clinical subset of ChEMBL_37, not all of ChEMBL. The page 
   - for the selected molecule, in a collapsed section: the recall of each view and which of the most similar references each view finds; then the candidates of each view, sorted by Tanimoto similarity computed in the page for every candidate;
   - below the maps, the benchmark on the held-out queries.
 
+From the selected molecule, "Find its neighbors in the whole catalogue" opens the [exact search demo](../molecular-search/) on it. That demo compares the molecule with all 3,073 molecules of the catalogue, without the reference/query split and without any map.
+
 All views share the same color scales (molecular weight, clinical phase, reference or query). The U-matrix shading is specific to the SOM.
 
 "Exact" means here an exhaustive comparison under the stated fingerprint and metric, within the stated catalogue. The Tanimoto similarity is the number of bits set in both fingerprints divided by the number set in either. It is not a percentage of shared structure. The members of a cell, or the most similar references, need not share a target, an activity or a pharmacological family.
@@ -196,7 +198,7 @@ This needs:
 - the `sparse_som` package (`pip install ./python`);
 - a C++11 compiler. `make -C src mk-bsom` runs before training, so the native CLI matches the checkout.
 
-UMAP is a dependency of this demo only, not of sparse-som.
+UMAP is a dependency of this demo only, not of sparse-som. The loading, standardization, fingerprints, split and drawings come from [`../molecular-common/molecules.py`](../molecular-common/molecules.py), which the exact search demo shares.
 
 ```bash
 python3 -m pip install -r demo/molecular-atlas/requirements.txt ./python

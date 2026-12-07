@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sparse-som · Exact similarity search in a ChEMBL_37 clinical catalogue</title>
+<style>
+  :root { --page: #f9f9f9; --surface: #ffffff; --border: #e2e2e2; --grid: #e7e7e7; --ink: #191919; --ink2: #666666; --accent: #257de0; --bad: #dc3c3d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); line-height: 1.45; font-size: 14px; }
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 22px; }
+  header h1 { margin: 0 0 4px; font-size: 1.25rem; }
+  header p { margin: 0 0 4px; color: var(--ink2); font-size: 0.86rem; max-width: 1100px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 14px 18px 30px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .toolbar label { font-size: 0.8rem; color: var(--ink2); font-weight: 600; }
+  select, input { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem; background: #fff; color: var(--ink); }
+  #query { min-width: 300px; max-width: 100%; }
+  #min { width: 6.5em; }
+  .searchbox { position: relative; }
+  #suggest { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid var(--border); border-radius: 6px; margin-top: 2px; padding: 0; list-style: none; display: none; max-height: 300px; overflow-y: auto; }
+  #suggest li { padding: 5px 8px; cursor: pointer; font-size: 0.84rem; }
+  #suggest li[aria-selected=true], #suggest li:hover { background: #eef4fc; }
+  .msg { font-size: 0.82rem; color: var(--ink2); min-height: 1.2em; margin-top: 6px; }
+  .msg.err { color: var(--bad); font-weight: 600; }
+  .sel { display: grid; grid-template-columns: 260px 1fr; gap: 16px; }
+  @media (max-width: 760px) { .sel { grid-template-columns: 1fr; } #query { min-width: 0; width: 100%; } .searchbox { width: 100%; } }
+  .structure { border: 1px solid var(--border); border-radius: 8px; min-height: 150px; display: flex; align-items: center; justify-content: center; background: #fcfcfc; }
+  .structure img { max-width: 100%; }
+  .props div { margin: 2px 0; font-size: 0.86rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 6px; }
+  .note { font-size: 0.8rem; color: var(--ink2); margin: 6px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.84rem; }
+  th, td { padding: 5px 8px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: middle; }
+  th { background: #f3f3f3; font-weight: 600; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .thumb { width: 105px; height: 75px; }
+  .badge { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #fff3d6; color: #7a5200; }
+  .actions a { display: inline-block; margin: 1px 8px 1px 0; font-size: 0.8rem; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  a { color: var(--accent); }
+  details summary { cursor: pointer; font-weight: 600; font-size: 0.86rem; }
+  dl { margin: 6px 0; font-size: 0.84rem; } dt { font-weight: 600; margin-top: 6px; } dd { margin: 0 0 0 0; color: var(--ink2); }
+  code { font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Exact similarity search in a ChEMBL_37 clinical catalogue</h1>
+  <p id="catalogue">Loading the catalogue…</p>
+  <p>Pick a molecule of the catalogue by name or ChEMBL ID: the page compares its fingerprint with the fingerprint of every other molecule of the catalogue and lists the highest Tanimoto scores. No map, cell or preselection is involved; nothing is sent to a server.</p>
+</header>
+<div class="wrap">
+  <div class="card">
+    <div class="toolbar">
+      <div class="searchbox">
+        <input id="query" type="search" autocomplete="off" placeholder="Name or ChEMBL ID, e.g. imatinib or CHEMBL941" aria-label="Molecule name or ChEMBL ID" role="combobox" aria-expanded="false" aria-controls="suggest">
+        <ul id="suggest" role="listbox"></ul>
+      </div>
+      <label for="k">Results</label>
+      <select id="k"><option>1</option><option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option></select>
+      <label for="min">Filter: minimum score</label>
+      <input id="min" type="number" min="0" max="1" step="0.05" placeholder="none" aria-label="Minimum Tanimoto score (filter, optional)">
+    </div>
+    <div class="msg" id="msg" role="status"></div>
+  </div>
+  <div class="card" id="selCard" hidden>
+    <h2>Selected molecule</h2>
+    <div class="sel"><div class="structure" id="structure"></div><div class="props" id="props"></div></div>
+  </div>
+  <div class="card" id="resCard" hidden>
+    <h2 id="resTitle">Most similar molecules in the catalogue</h2>
+    <p class="note" id="resNote"></p>
+    <div class="scroll"><table id="results"></table></div>
+    <p class="note" id="timing"></p>
+  </div>
+  <div class="card">
+    <details id="about"><summary>What the score means, and what this page does not do</summary><dl id="defs"></dl></details>
+  </div>
+</div>
+<script src="search_core.js"></script>
+<script src="catalogue.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ESC = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"};
+const esc = s => String(s).replace(/[&<>"']/g, c => ESC[c]);
+const D = window.SEARCH_CATALOGUE;
+const stats = window.searchStats = {};
+let cat = null;
+
+function fail(text) { const m = $("msg"); m.textContent = text; m.className = "msg err"; }
+function note(text) { const m = $("msg"); m.textContent = text; m.className = "msg"; }
+
+try {
+  if (!window.SearchCore) throw new Error("search_core.js did not load");
+  if (!D) throw new Error("catalogue.js did not load");
+  const t = performance.now();
+  cat = SearchCore.makeCatalogue(D);
+  stats.decode_ms = performance.now() - t;
+} catch (e) {
+  fail("The catalogue cannot be used: " + e.message);
+  $("catalogue").textContent = "No catalogue.";
+}
+
+const N = cat ? cat.n : 0;
+const img = (j, cls) => `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(D.names[j])}" src="mol/${encodeURIComponent(D.ids[j])}.svg">`;
+const atlasHref = j => `../molecular-atlas/index.html#mol=${encodeURIComponent(D.ids[j])}`;
+const chemblHref = j => `https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(D.ids[j])}/`;
+const fmt = s => s.toFixed(3);
+
+// ---------- state in the URL: #q=<ChEMBL ID>&k=<k>&min=<score> ----------
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const k = parseInt(p.get("k") || "10", 10), minS = p.get("min");
+  return { id: p.get("q"), k, min: minS === null || minS === "" ? null : Number(minS) };
+}
+function hashOf(id, k, min) { return "#q=" + encodeURIComponent(id) + "&k=" + k + (min === null ? "" : "&min=" + min); }
+function go(id, push) {
+  const k = +$("k").value, minS = $("min").value.trim(), min = minS === "" ? null : Number(minS);
+  const h = hashOf(id, k, min);
+  if (location.hash === h) render();
+  else if (push) location.hash = h;            // a new molecule: a history entry
+  else { history.replaceState(null, "", h); render(); }
+}
+
+// ---------- name and ID lookup ----------
+function matches(text, max) {
+  const q = text.trim().toLowerCase();
+  if (!q || !cat) return [];
+  const exact = [], prefix = [], inside = [];
+  for (let i = 0; i < N; i++) {
+    const a = D.ids[i].toLowerCase(), b = D.names[i].toLowerCase();
+    if (a === q || b === q) exact.push(i);
+    else if (a.startsWith(q) || b.startsWith(q)) prefix.push(i);
+    else if (b.includes(q)) inside.push(i);
+  }
+  return exact.concat(prefix, inside).slice(0, max);
+}
+let sugg = [], active = -1;
+function showSuggest() {
+  const ul = $("suggest");
+  ul.innerHTML = sugg.map((i, t) => `<li role="option" id="opt${t}" aria-selected="${t === active}" data-i="${i}">${esc(D.names[i])} <small>${esc(D.ids[i])}</small></li>`).join("");
+  ul.style.display = sugg.length ? "block" : "none";
+  $("query").setAttribute("aria-expanded", sugg.length ? "true" : "false");
+}
+function pick(i) { sugg = []; showSuggest(); $("query").value = D.names[i]; go(D.ids[i], true); }
+$("query").addEventListener("input", e => {
+  sugg = matches(e.target.value, 8); active = sugg.length ? 0 : -1; showSuggest();
+  if (e.target.value.trim() && !sugg.length) note(`No molecule of this catalogue (${N.toLocaleString("en")} molecules) matches “${e.target.value.trim()}”.`);
+  else if (!e.target.value.trim()) note("");
+});
+$("query").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" && sugg.length) { active = (active + 1) % sugg.length; showSuggest(); e.preventDefault(); }
+  else if (e.key === "ArrowUp" && sugg.length) { active = (active - 1 + sugg.length) % sugg.length; showSuggest(); e.preventDefault(); }
+  else if (e.key === "Enter") { if (active >= 0) pick(sugg[active]); e.preventDefault(); }
+  else if (e.key === "Escape") { sugg = []; showSuggest(); }
+});
+$("suggest").addEventListener("mousedown", e => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+$("query").addEventListener("blur", () => setTimeout(() => { sugg = []; showSuggest(); }, 150));
+$("k").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
+$("min").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
+
+// ---------- rendering ----------
+function renderSelected(q) {
+  const merged = D.merged[D.ids[q]] || [];
+  $("structure").innerHTML = img(q);
+  $("props").innerHTML = `
+    <div><strong>${esc(D.names[q])}</strong></div>
+    <div><a href="${chemblHref(q)}" target="_blank" rel="noopener">${esc(D.ids[q])}</a> on the ChEMBL site</div>
+    ${merged.length ? `<div>Same standardized structure as ${merged.map(esc).join(", ")}, merged into this entry</div>` : ""}
+    <div>Max clinical phase ${D.phase[q]} · MW ${D.mw[q]} Da · logP ${D.logp[q]} · ${cat.count(q)} fingerprint bits set</div>
+    <div>${D.on_atlas[q] ? `<a href="${atlasHref(q)}">Locate on the atlas</a> (SOM, PCA and UMAP views)` : "No position on the atlas: this molecule is not in the atlas catalogue."}</div>`;
+  $("selCard").hidden = false;
+}
+
+function render() {
+  if (!cat) return;
+  const t0 = performance.now(), s = readHash();
+  if (!s.id) { $("selCard").hidden = true; $("resCard").hidden = true; return; }
+  const q = cat.index.get(s.id);
+  if (q === undefined) { fail(`${s.id} is not in this catalogue.`); $("selCard").hidden = true; $("resCard").hidden = true; return; }
+  if (!Number.isInteger(s.k) || s.k < 1) { fail("The number of results must be a positive integer."); return; }
+  if (s.min !== null && !(s.min >= 0 && s.min <= 1)) { fail("The minimum score must be a number from 0 to 1."); return; }
+  if ([...$("k").options].some(o => +o.value === s.k)) $("k").value = s.k;
+  else { $("k").add(new Option(s.k, s.k)); $("k").value = s.k; }
+  $("min").value = s.min === null ? "" : s.min;
+  if (document.activeElement !== $("query")) $("query").value = D.names[q];
+  note("");
+  const r = SearchCore.search(cat, q, { k: s.k, min: s.min });
+  renderSelected(q);
+  $("resTitle").textContent = `Most similar molecules to ${D.names[q]} in the catalogue`;
+  let n = `Compared with all ${r.eligible.toLocaleString("en")} other molecules of the catalogue (only the selected entry is left out). `;
+  if (r.min !== null) n += `Filter: score ≥ ${r.min}, met by ${r.passing.toLocaleString("en")} molecules. `;
+  if (r.eligible === 0) n = "The catalogue holds no other molecule to compare with.";
+  else if (!r.results.length) n += `No molecule reaches this score; the highest is ${fmt(r.best)}.`;
+  else n += `Showing the ${r.results.length === s.k ? "" : "only "}${r.results.length} highest score${r.results.length > 1 ? "s" : ""}, highest first.`;
+  if (r.tiedBeyond) n += ` ${r.tiedBeyond} more molecule${r.tiedBeyond > 1 ? "s have" : " has"} the same score as the last one shown (${fmt(r.results[r.results.length - 1].score)}); among equal scores the ChEMBL ID order decided which are shown.`;
+  $("resNote").textContent = n;
+  let h = "";
+  if (r.results.length) {
+    h = `<thead><tr><th class="num">Rank</th><th>Structure</th><th>Molecule</th><th class="num">Tanimoto</th><th class="num">Bits in common / in either</th><th>Go to</th></tr></thead><tbody>`;
+    let rank = 0;
+    r.results.forEach((x, t) => {
+      if (t === 0 || x.score !== r.results[t - 1].score) rank = t + 1;
+      h += `<tr data-mol="${x.j}" data-score="${x.score}"><td class="num">${rank}</td><td>${img(x.j, "thumb")}</td>` +
+        `<td><a href="${chemblHref(x.j)}" target="_blank" rel="noopener">${esc(D.names[x.j])}</a><br><small>${esc(D.ids[x.j])}</small>` +
+        `${x.identical ? ` <span class="badge" title="Different catalogue entry, same fingerprint bits">identical fingerprint</span>` : ""}</td>` +
+        `<td class="num"><strong>${fmt(x.score)}</strong></td><td class="num">${x.inter} / ${x.union}</td>` +
+        `<td class="actions"><a href="${hashOf(x.id, s.k, s.min)}">Find its neighbors</a>` +
+        `${D.on_atlas[x.j] ? `<a href="${atlasHref(x.j)}">Locate on the atlas</a>` : `<small>not on the atlas</small>`}</td></tr>`;
+    });
+    h += "</tbody>";
+  }
+  $("results").innerHTML = h;
+  $("resCard").hidden = false;
+  const t1 = performance.now();
+  stats.last = { q: D.ids[q], scores_ms: r.ms.scores, select_sort_ms: r.ms.select_sort, update_ms: t1 - t0 };
+  $("timing").textContent = `Computed in this browser: ${r.eligible.toLocaleString("en")} scores in ${r.ms.scores.toFixed(1)} ms, selection and sort in ${r.ms.select_sort.toFixed(1)} ms; page update ${(t1 - t0).toFixed(1)} ms.`;
+}
+
+// ---------- definitions ----------
+if (cat) {
+  const M = D.meta;
+  $("catalogue").textContent = `Catalogue: ${M.catalogue}. Source: ${M.source.database} (${M.source.release_date}), ${M.source.license}.`;
+  $("defs").innerHTML = [
+    ["Catalogue searched", `${M.catalogue}. Every molecule of it is eligible, whatever its role in the atlas benchmark (reference or held-out query).`],
+    ["Standardization", M.standardization],
+    ["Fingerprint", M.fingerprint + ". Two stereoisomers can therefore have identical fingerprints; different molecules with identical fingerprints are all listed, with a score of 1."],
+    ["Score", M.metric + ". It is not a percentage of shared structure, and a high score does not mean a shared target, activity or pharmacological family."],
+    ["Exact", "Exhaustive comparison under this fingerprint and this score, within this catalogue: no index, sampling or preselection."],
+    ["Order", M.order + ". Scores are shown with 3 decimals; equal displayed values can hide different exact scores, and the order follows the exact ones."],
+    ["Filter", "The minimum score only removes results below it; it does not define a family."],
+    ["Not supported", "Drawing or pasting a structure (SMILES): this page searches catalogue molecules only. Other fingerprints or scores."],
+    ["Attribution", M.source.attribution + "."],
+  ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("");
+  window.addEventListener("hashchange", render);
+  if (location.hash) render();
+  else {
+    const ex = ["IMATINIB", "ATORVASTATIN", "PROPRANOLOL"].map(n => D.names.indexOf(n)).filter(i => i >= 0);
+    note("");
+    $("msg").innerHTML = ex.length ? "Examples: " + ex.map(i => `<a href="${hashOf(D.ids[i], 10, null)}">${esc(D.names[i].toLowerCase())}</a>`).join(", ") : "";
+  }
+  stats.ready_ms = performance.now();
+  const res = performance.getEntriesByType("resource").find(e => e.name.endsWith("catalogue.js"));
+  if (res) stats.catalogue_load_ms = res.responseEnd - res.startTime;
+}
+</script>
+</body>
+</html>
