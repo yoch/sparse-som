@@ -620,14 +620,14 @@ function renderSimilar(i) {
   let h = `<p class="note"><strong>Exact under the stated definition</strong>: the build compared this molecule's fingerprint with each of the ${NR.toLocaleString("en")} reference molecules` +
     `${M.query[i] ? "" : ", itself excluded"}; the ${(N - NR).toLocaleString("en")} held-out queries are not searched here. ` +
     `Fingerprint: ${esc(A.meta.fingerprint)}. Score: ${esc(A.meta.metric)}</p>`;
-  if (list.length > k) h += `<p class="note">Boundary of the top ${k}: every reference tied with the ${k}-th score (${s.tied[0].sim.toFixed(3)}) is listed, so ${list.length} molecules are shown.</p>`;
+  if (list.length > k) h += `<p class="note">Boundary of the top ${k}: every reference tied with the ${k}-th score (${tanimoto(i, s.tied[0].j).toFixed(3)}) is listed, so ${list.length} molecules are shown.</p>`;
   h += `<div class="scroll"><table><thead><tr><th class="l">Rank</th><th class="l">Structure</th><th class="l">Molecule</th><th>Tanimoto</th><th class="l">SOM cell</th></tr></thead><tbody>`;
   for (const n of list) {
     const rank = 1 + list.filter(x => x.lvl < n.lvl).length, v = A.som_unit[n.j], d = cellRing(u, v);
     h += `<tr><td class="l">${rank}</td><td class="l">${img(n.j, "thumb")}</td><td class="name">${molLink(n.j)}<br><small>${esc(M.id[n.j])}</small></td>` +
-      `<td>${n.sim.toFixed(3)}</td><td class="l">${d === 0 ? "same cell" : `${cellName(v)}, ${plural(d, "cell", "cells")} away`}</td></tr>`;
+      `<td>${tanimoto(i, n.j).toFixed(3)}</td><td class="l">${d === 0 ? "same cell" : `${cellName(v)}, ${plural(d, "cell", "cells")} away`}</td></tr>`;
   }
-  h += `</tbody></table></div><p class="note">Scores are rounded to 3 decimals for display; ranks and ties use the exact values. "Cells away" is the distance on the torus: r must reach it for the SOM to offer this reference as a candidate.</p>`;
+  h += `</tbody></table></div><p class="note">Scores are computed in this page from the fingerprints and rounded to 3 decimals for display only; ranks and ties use the exact values. "Cells away" is the distance on the torus: r must reach it for the SOM to offer this reference as a candidate.</p>`;
   $("similar").innerHTML = h;
 }
 
@@ -645,12 +645,12 @@ function renderEvaluation(i) {
   h += `</tbody></table><p class="note">SOM candidates: the references in the cells within distance r=${r} of this molecule's cell (wrapping around the torus). PCA and UMAP: as many references as the SOM gives, the nearest in that 2D view. Recall@k: share of the k most similar references (Tanimoto) found among the candidates.</p>`;
   const s = maps.som.s;
   h += `<h3>The ${k} most similar references: among each view's candidates?</h3>`;
-  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${s.tied[0].sim.toFixed(3)}) for ${plural(s.need, "place", "places")}: any ${s.need} of them complete${s.need > 1 ? "" : "s"} the ${k} most similar, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
+  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${tanimoto(i, s.tied[0].j).toFixed(3)}) for ${plural(s.need, "place", "places")}: any ${s.need} of them complete${s.need > 1 ? "" : "s"} the ${k} most similar, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
   h += `<div class="scroll"><table><thead><tr><th class="l">Molecule</th><th>Tanimoto</th>${keys.map(key => `<th>${esc(VK[key].short)}</th>`).join("")}</tr></thead><tbody>`;
   const SYM = {found: "✓ found", missed: "✗ missed", spare: "– tied, not needed"};
   const label = (key, st) => st === "short" ? `✗ tied, ${plural(maps[key].short, "place", "places")} unfilled` : SYM[st];
   for (const n of s.above.concat(s.tied)) {
-    h += `<tr><td class="name">${molLink(n.j)}<br><small>${esc(M.id[n.j])}${s.tied.includes(n) ? " · tied" : ""}</small></td><td>${n.sim.toFixed(3)}</td>` +
+    h += `<tr><td class="name">${molLink(n.j)}<br><small>${esc(M.id[n.j])}${s.tied.includes(n) ? " · tied" : ""}</small></td><td>${tanimoto(i, n.j).toFixed(3)}</td>` +
       keys.map(key => { const st = maps[key].m.get(n.j); return `<td><span class="st ${st === "short" ? "missed" : st}">${label(key, st)}</span></td>`; }).join("") + `</tr>`;
   }
   h += `</tbody></table></div>`;

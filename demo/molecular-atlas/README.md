@@ -205,7 +205,7 @@ python3 demo/molecular-atlas/build_atlas.py --fetch         # re-fetch the TSV f
 python3 demo/molecular-atlas/build_atlas.py --out _site/x   # write the page elsewhere
 ```
 
-The build takes about 3.5 minutes on 2 threads; the six UMAP fits take most of it. It rewrites `metrics.json` and `comparison.json`. It also writes `index.html` and one SVG drawing per molecule in `mol/`: about 0.83 MiB, plus 41 MiB of drawings that the page loads only for the molecules it shows. Neither is tracked by git. Open `index.html` directly, or serve the directory with `python3 -m http.server`.
+The build takes about 3.5 minutes on 2 threads; the six UMAP fits take most of it. It rewrites `metrics.json` and `comparison.json`. It also writes `index.html` and one SVG drawing per molecule in `mol/`: about 1.2 MiB (including the 2048-bit fingerprints, as on-bit lists, from which the page computes Tanimoto scores), plus 41 MiB of drawings that the page loads only for the molecules it shows. Neither is tracked by git. Open `index.html` directly, or serve the directory with `python3 -m http.server`.
 
 The tests cover:
 - the recall with ties;
@@ -218,6 +218,21 @@ The `pages` workflow runs them before each build:
 
 ```bash
 python3 -m pytest demo/molecular-atlas
+```
+
+A browser check, run by hand, drives the built page in Chromium with [Playwright](https://playwright.dev/). It checks:
+- the search and the selection, with the `#mol=` links;
+- the cell box: representatives and members by distance to the prototype;
+- the synchronization of the two panels and the torus borders;
+- the order of the candidates and of the most similar references;
+- a 390 px wide screen, with no console error.
+
+It also reruns `atlasSelfCheck()`, which compares the page's recall and Tanimoto scores with the Python ones. [`check_oracle.py`](check_oracle.py) then recomputes every score the check recorded with RDKit, from the standardized SMILES. The check includes two candidates outside the 10 most similar, whose scores differ, so the order of the candidates does not hold by accident.
+
+```bash
+python3 -m http.server -d _site/x 8765 &
+node demo/molecular-atlas/browser_check.js http://localhost:8765/ /tmp/atlas-check
+python3 demo/molecular-atlas/check_oracle.py /tmp/atlas-check
 ```
 
 ## License
