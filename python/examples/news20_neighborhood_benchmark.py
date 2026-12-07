@@ -13,25 +13,35 @@ Protocol:
        - BSom (planar RECT)
        - BSom (toroidal RECT, wrap-around edges)
        - KMeans (Lloyd, max_iter=epochs)
-       - MiniBatchKMeans (max_iter=epochs)
-  3. Training labels calibrate each cell (majority class and per-class counts).
+       - MiniBatchKMeans (batch_size=1024, max_iter=epochs)
+     BSom uses the default linear radius schedule, from half the smallest map
+     side (r0 = min(H, W) / 2) at the first epoch down to rN = 0.5 at the last.
+  3. Training labels calibrate each cell (per-class document counts).
   4. Held-out evaluation:
-       - Winning cell alone (accuracy)
+       - Winning cell alone (majority label of the winning cell)
        - Neighbor-only (winner masked):
            * BSom: edge-sharing grid neighbors (<= 4 planar, exactly 4 toroidal)
-           * Shuffled control: 100 random grid placements of the same BSom cells
-           * KMeans / MiniBatchKMeans: 4 nearest non-winning centroids, plus
-             candidate-count-matched m nearest non-winning centroids
-     Both document-weighted (summed training label counts across neighbor cells)
-     and cell-unweighted (each occupied neighbor cell votes once) accuracies are
-     reported, along with mean/median neighbor candidate document counts.
-  5. Extensions: multiple stratified splits (seeds 42, 43, 44) and map sizes
+           * Shuffled control: random grid placements of the same BSom cells
+           * KMeans / MiniBatchKMeans: m nearest non-winning centroids of the
+             winning centroid, m = 1..6
+     Two votes are reported:
+       - document vote: summed training label counts across the neighbor cells;
+       - cell vote: each occupied neighbor cell votes once for its majority
+         class. With 4 neighbors this vote is often tied; ties are broken by
+         the document counts of the tied classes, and the tie rate is reported.
+     A query whose neighbors hold no training document counts as an error.
+  5. Candidate-matched comparison: for each run, the K-means neighborhoods
+     whose mean candidate count brackets that of the BSom neighborhood
+     (m_lo: the largest m with fewer or as many candidates, m_hi: the smallest
+     m with as many or more) are compared with BSom on the same split and
+     initialization, and the number of runs BSom wins is reported.
+  6. Extensions: multiple stratified splits (seeds 42, 43, 44) and map sizes
      (6x6, 8x8, 12x12).
 
 Usage:
-    python3 examples/news20_neighborhood_benchmark.py
-    python3 examples/news20_neighborhood_benchmark.py --quick
-    python3 examples/news20_neighborhood_benchmark.py --json results.json
+    python3 python/examples/news20_neighborhood_benchmark.py
+    python3 python/examples/news20_neighborhood_benchmark.py --quick
+    python3 python/examples/news20_neighborhood_benchmark.py --json results.json
 """
 
 import argparse
@@ -39,7 +49,6 @@ import json
 import os
 import platform
 import resource
-import sys
 import time
 from pathlib import Path
 
@@ -54,8 +63,9 @@ from sklearn.model_selection import StratifiedShuffleSplit
 import sparse_som
 from sparse_som import BSom, topology
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA = REPO_ROOT / "datasets" / "news20.scale"
+KM_MS = (1, 2, 3, 4, 5, 6)
 
 
 def load_news20(path: Path):
@@ -96,7 +106,10 @@ def edge_neighbors_rect(H: int, W: int, toroidal: bool):
 
 
 def cell_label_stats(train_units: np.ndarray, y_train: np.ndarray, n_units: int, n_classes: int):
-    """Per-unit class histograms (n_units, n_classes), doc counts, and majority label."""
+    """Per-unit class histograms (n_units, n_classes), doc counts, and majority label.
+
+    A tie for a cell's majority goes to the lowest class index.
+    """
     counts = np.zeros((n_units, n_classes), dtype=np.int32)
     np.add.at(counts, (train_units, y_train), 1)
     cell_docs = counts.sum(axis=1)
@@ -109,38 +122,52 @@ def eval_winner(test_units: np.ndarray, y_test: np.ndarray, maj: np.ndarray) -> 
     return float(np.mean(pred == y_test))
 
 
+def neighbor_votes(nbrs, counts: np.ndarray, maj: np.ndarray, n_classes: int):
+    """Document and cell votes of the neighbor cells ``nbrs``.
+
+    Returns (doc_pred, doc_tied, cell_pred, cell_tied); predictions are -1 when
+    the neighbors hold no training document. The document vote breaks ties by
+    the lowest class index; the cell vote breaks ties by the document counts
+    of the tied classes, then by the lowest class index.
+    """
+    doc_votes = counts[nbrs].sum(axis=0)
+    if doc_votes.max() == 0:
+        return -1, False, -1, False
+    doc_pred = int(np.argmax(doc_votes))
+    doc_tied = int(np.count_nonzero(doc_votes == doc_votes[doc_pred])) > 1
+
+    lbls = maj[nbrs]
+    cell_votes = np.bincount(lbls[lbls >= 0], minlength=n_classes)
+    top = np.flatnonzero(cell_votes == cell_votes.max())
+    cell_tied = len(top) > 1
+    cell_pred = int(top[np.argmax(doc_votes[top])]) if cell_tied else int(top[0])
+    return doc_pred, doc_tied, cell_pred, cell_tied
+
+
 def eval_neighbors(neighbor_lists, y_test: np.ndarray,
                    counts: np.ndarray, cell_docs: np.ndarray, maj: np.ndarray,
                    n_classes: int):
     """Evaluate winner-masked neighbor voting (both doc-weighted and cell-unweighted)."""
     n_test = len(y_test)
-    doc_correct = 0
-    cell_correct = 0
-    cand_docs = np.empty(n_test, dtype=np.int32)
+    doc_correct = cell_correct = doc_ties = cell_ties = 0
+    cand_docs = np.empty(n_test, dtype=np.int64)
 
     for i in range(n_test):
         nbrs = neighbor_lists[i]
         cand_docs[i] = int(cell_docs[nbrs].sum()) if len(nbrs) else 0
         if cand_docs[i] == 0:
             continue
-
-        # 1. Document-weighted vote (sum of training label counts across neighbor cells)
-        doc_votes = counts[nbrs].sum(axis=0)
-        if int(np.argmax(doc_votes)) == int(y_test[i]):
-            doc_correct += 1
-
-        # 2. Cell-unweighted vote (each occupied neighbor cell casts 1 vote for its majority class)
-        cell_votes = np.zeros(n_classes, dtype=np.int32)
-        for u in nbrs:
-            lbl = maj[u]
-            if lbl >= 0:
-                cell_votes[lbl] += 1
-        if int(np.argmax(cell_votes)) == int(y_test[i]):
-            cell_correct += 1
+        doc_pred, doc_tied, cell_pred, cell_tied = neighbor_votes(nbrs, counts, maj, n_classes)
+        doc_correct += int(doc_pred == y_test[i])
+        cell_correct += int(cell_pred == y_test[i])
+        doc_ties += doc_tied
+        cell_ties += cell_tied
 
     return {
         "doc_vote_acc": 100.0 * doc_correct / n_test,
         "cell_vote_acc": 100.0 * cell_correct / n_test,
+        "doc_tie_pct": 100.0 * doc_ties / n_test,
+        "cell_tie_pct": 100.0 * cell_ties / n_test,
         "mean_cands": float(np.mean(cand_docs)),
         "median_cands": float(np.median(cand_docs)),
     }
@@ -152,15 +179,12 @@ def eval_shuffled_grid(test_units: np.ndarray, y_test: np.ndarray,
                        n_shuffles: int = 100, seed: int = 0):
     """Average winner-masked neighbor accuracy over n_shuffles random grid placements."""
     rng = np.random.default_rng(seed)
-    n_test = len(y_test)
-
-    # Precompute neighbor index lists for each grid position
     doc_accs = np.empty(n_shuffles, dtype=np.float64)
     cell_accs = np.empty(n_shuffles, dtype=np.float64)
     cands = np.empty(n_shuffles, dtype=np.float64)
 
-    # Vectorized per-unit lookup: for each shuffle, compute the neighbor vote table
-    # for all n_units once, then index by test_units (fast: O(n_units) instead of O(n_test)).
+    # For each shuffle, compute the neighbor votes of all n_units once, then
+    # index them by the test documents' winning units.
     for r in range(n_shuffles):
         perm = rng.permutation(n_units)        # grid_pos -> cell_id
         inv_perm = np.empty(n_units, dtype=np.int32)
@@ -168,19 +192,12 @@ def eval_shuffled_grid(test_units: np.ndarray, y_test: np.ndarray,
 
         unit_doc_pred = np.full(n_units, -1, dtype=np.int32)
         unit_cell_pred = np.full(n_units, -1, dtype=np.int32)
-        unit_cands = np.zeros(n_units, dtype=np.int32)
+        unit_cands = np.zeros(n_units, dtype=np.int64)
 
         for u in range(n_units):
-            pos = inv_perm[u]
-            nbr_cells = perm[nbr_map[pos]]
-            cd = int(cell_docs[nbr_cells].sum())
-            unit_cands[u] = cd
-            if cd > 0:
-                unit_doc_pred[u] = int(np.argmax(counts[nbr_cells].sum(axis=0)))
-                lbls = maj[nbr_cells]
-                valid = lbls[lbls >= 0]
-                if len(valid) > 0:
-                    unit_cell_pred[u] = int(np.argmax(np.bincount(valid, minlength=n_classes)))
+            nbr_cells = perm[nbr_map[inv_perm[u]]]
+            unit_cands[u] = int(cell_docs[nbr_cells].sum())
+            unit_doc_pred[u], _, unit_cell_pred[u], _ = neighbor_votes(nbr_cells, counts, maj, n_classes)
 
         doc_accs[r] = 100.0 * float(np.mean(unit_doc_pred[test_units] == y_test))
         cell_accs[r] = 100.0 * float(np.mean(unit_cell_pred[test_units] == y_test))
@@ -200,6 +217,13 @@ def centroid_neighbor_order(centroids: np.ndarray) -> np.ndarray:
     d2 = c2[:, None] + c2[None, :] - 2.0 * (C @ C.T)
     np.fill_diagonal(d2, np.inf)
     return np.argsort(d2, axis=1, kind="stable")
+
+
+def bracket(by_m, target: float):
+    """K-means m values whose mean candidate counts bracket ``target``."""
+    below = [m for m in KM_MS if by_m[m]["mean_cands"] <= target]
+    above = [m for m in KM_MS if by_m[m]["mean_cands"] >= target]
+    return (max(below) if below else None), (min(above) if above else None)
 
 
 def run_single_split(X, y, n_classes: int, H: int, W: int, epochs: int,
@@ -228,7 +252,7 @@ def run_single_split(X, y, n_classes: int, H: int, W: int, epochs: int,
             t0 = time.perf_counter()
             som = BSom(H, W, X.shape[1], topol=topology.RECT, seed=seed, toroidal=toroidal)
             som.codebook = init_cb.reshape(H, W, X.shape[1])
-            som.train(X_tr, epochs=epochs)
+            som.train(X_tr, epochs=epochs, r0=min(H, W) / 2, rN=0.5)
             dt = time.perf_counter() - t0
 
             tr_b = som.bmus(X_tr)
@@ -248,16 +272,17 @@ def run_single_split(X, y, n_classes: int, H: int, W: int, epochs: int,
             row[label] = {
                 "train_s": round(dt, 3),
                 "occupied": int(np.sum(cell_docs > 0)),
+                "largest_cell_docs": int(cell_docs.max()),
                 "win_acc": round(win_acc, 2),
                 "nbr_doc_acc": round(nbr_res["doc_vote_acc"], 2),
                 "nbr_cell_acc": round(nbr_res["cell_vote_acc"], 2),
+                "nbr_doc_tie_pct": round(nbr_res["doc_tie_pct"], 2),
+                "nbr_cell_tie_pct": round(nbr_res["cell_tie_pct"], 2),
                 "nbr_mean_cands": round(nbr_res["mean_cands"], 1),
                 "shuf_doc_acc": round(shuf_res["doc_vote_acc"], 2),
                 "shuf_cell_acc": round(shuf_res["cell_vote_acc"], 2),
                 "shuf_mean_cands": round(shuf_res["mean_cands"], 1),
             }
-
-        target_cands = row["bsom_planar"]["nbr_mean_cands"]
 
         # 2. KMeans & MiniBatchKMeans (paired initialization, up to `epochs` iterations)
         for label, Cls, extra_kw in (
@@ -282,30 +307,38 @@ def run_single_split(X, y, n_classes: int, H: int, W: int, epochs: int,
             counts, cell_docs, maj = cell_label_stats(tr_u, y_tr, n_units, n_classes)
             win_acc = 100.0 * eval_winner(te_u, y_te, maj)
 
-            # Evaluate m = 1..6 nearest non-winning centroids to the winning centroid (static browsing graph)
+            # m = 1..6 nearest non-winning centroids of the winning centroid (static browsing graph)
             by_m = {}
-            for m in (1, 2, 3, 4, 5, 6):
+            for m in KM_MS:
                 nbr_lists = [c_order[int(u), :m].tolist() for u in te_u]
                 res = eval_neighbors(nbr_lists, y_te, counts, cell_docs, maj, n_classes)
                 by_m[m] = {
                     "doc_acc": round(res["doc_vote_acc"], 2),
                     "cell_acc": round(res["cell_vote_acc"], 2),
+                    "cell_tie_pct": round(res["cell_tie_pct"], 2),
                     "mean_cands": round(res["mean_cands"], 1),
                 }
 
-            # Pick m whose mean_cands is closest to BSom planar 4-neighbor candidate count
-            best_m = min(by_m.keys(), key=lambda m: abs(by_m[m]["mean_cands"] - target_cands))
+            # K-means neighborhoods bracketing each BSom neighborhood's candidate count
+            matched = {}
+            for b in ("bsom_planar", "bsom_toroidal"):
+                lo, hi = bracket(by_m, row[b]["nbr_mean_cands"])
+                matched[b] = {"m_lo": lo, "m_hi": hi}
+                for side, m in (("lo", lo), ("hi", hi)):
+                    if m is not None:
+                        matched[b][f"{side}_doc_acc"] = by_m[m]["doc_acc"]
+                        matched[b][f"{side}_cell_acc"] = by_m[m]["cell_acc"]
+                        matched[b][f"{side}_mean_cands"] = by_m[m]["mean_cands"]
             row[label] = {
                 "train_s": round(dt, 3),
+                "n_iter": int(km.n_iter_),
                 "occupied": int(np.sum(cell_docs > 0)),
+                "largest_cell_docs": int(cell_docs.max()),
                 "win_acc": round(win_acc, 2),
                 "nbr4_doc_acc": by_m[4]["doc_acc"],
                 "nbr4_cell_acc": by_m[4]["cell_acc"],
                 "nbr4_mean_cands": by_m[4]["mean_cands"],
-                "matched_m": best_m,
-                "matched_doc_acc": by_m[best_m]["doc_acc"],
-                "matched_cell_acc": by_m[best_m]["cell_acc"],
-                "matched_mean_cands": by_m[best_m]["mean_cands"],
+                "matched": matched,
                 "by_m": by_m,
             }
 
@@ -314,53 +347,81 @@ def run_single_split(X, y, n_classes: int, H: int, W: int, epochs: int,
     return per_seed
 
 
+def summary(values):
+    """Median, min, max and mean of a list of per-run values."""
+    v = np.asarray(values, dtype=np.float64)
+    return {"med": round(float(np.median(v)), 2), "min": round(float(v.min()), 2),
+            "max": round(float(v.max()), 2), "mean": round(float(v.mean()), 2)}
+
+
 def aggregate_runs(runs):
-    """Aggregate median and mean across runs for each method."""
+    """Summarize each method across runs, with paired BSom vs K-means comparisons."""
     agg = {}
     for m in ("bsom_planar", "bsom_toroidal"):
-        agg[m] = {
-            "n_runs": len(runs),
-            "win_acc_med": round(float(np.median([r[m]["win_acc"] for r in runs])), 2),
-            "win_acc_mean": round(float(np.mean([r[m]["win_acc"] for r in runs])), 2),
-            "nbr_doc_med": round(float(np.median([r[m]["nbr_doc_acc"] for r in runs])), 2),
-            "nbr_doc_mean": round(float(np.mean([r[m]["nbr_doc_acc"] for r in runs])), 2),
-            "nbr_cell_med": round(float(np.median([r[m]["nbr_cell_acc"] for r in runs])), 2),
-            "nbr_cands_mean": round(float(np.mean([r[m]["nbr_mean_cands"] for r in runs])), 1),
-            "shuf_doc_med": round(float(np.median([r[m]["shuf_doc_acc"] for r in runs])), 2),
-            "shuf_cell_med": round(float(np.median([r[m]["shuf_cell_acc"] for r in runs])), 2),
-            "train_s_mean": round(float(np.mean([r[m]["train_s"] for r in runs])), 3),
-        }
+        agg[m] = {"n_runs": len(runs)}
+        for k in ("win_acc", "nbr_doc_acc", "nbr_cell_acc", "nbr_cell_tie_pct", "nbr_mean_cands",
+                  "shuf_doc_acc", "shuf_cell_acc", "shuf_mean_cands", "train_s"):
+            agg[m][k] = summary([r[m][k] for r in runs])
     for m in ("kmeans", "minibatch_kmeans"):
-        agg[m] = {
-            "n_runs": len(runs),
-            "win_acc_med": round(float(np.median([r[m]["win_acc"] for r in runs])), 2),
-            "win_acc_mean": round(float(np.mean([r[m]["win_acc"] for r in runs])), 2),
-            "nbr4_doc_med": round(float(np.median([r[m]["nbr4_doc_acc"] for r in runs])), 2),
-            "nbr4_doc_mean": round(float(np.mean([r[m]["nbr4_doc_acc"] for r in runs])), 2),
-            "nbr4_cell_med": round(float(np.median([r[m]["nbr4_cell_acc"] for r in runs])), 2),
-            "nbr4_cands_mean": round(float(np.mean([r[m]["nbr4_mean_cands"] for r in runs])), 1),
-            "matched_m_med": int(np.median([r[m]["matched_m"] for r in runs])),
-            "matched_doc_med": round(float(np.median([r[m]["matched_doc_acc"] for r in runs])), 2),
-            "matched_cands_mean": round(float(np.mean([r[m]["matched_mean_cands"] for r in runs])), 1),
-            "train_s_mean": round(float(np.mean([r[m]["train_s"] for r in runs])), 3),
-        }
+        agg[m] = {"n_runs": len(runs)}
+        for k in ("win_acc", "nbr4_doc_acc", "nbr4_cell_acc", "nbr4_mean_cands",
+                  "largest_cell_docs", "train_s"):
+            agg[m][k] = summary([r[m][k] for r in runs])
+        agg[m]["by_m"] = {mm: {k: summary([r[m]["by_m"][mm][k] for r in runs])
+                              for k in ("doc_acc", "cell_acc", "mean_cands")} for mm in KM_MS}
+        # Paired comparison: for each run, BSom against the K-means neighborhoods that
+        # bracket its candidate count, on the same split and initialization.
+        agg[m]["paired"] = {}
+        for b in ("bsom_planar", "bsom_toroidal"):
+            p = {}
+            for side in ("lo", "hi"):
+                ms = [r[m]["matched"][b][f"m_{side}"] for r in runs]
+                ok = [r for r, mm in zip(runs, ms) if mm is not None]
+                p[side] = {
+                    "m": sorted({mm for mm in ms if mm is not None}),
+                    "runs": len(ok),
+                    "km_doc_acc": summary([r[m]["matched"][b][f"{side}_doc_acc"] for r in ok]) if ok else None,
+                    "km_mean_cands": summary([r[m]["matched"][b][f"{side}_mean_cands"] for r in ok]) if ok else None,
+                    "bsom_doc_wins": int(sum(r[b]["nbr_doc_acc"] > r[m]["matched"][b][f"{side}_doc_acc"] for r in ok)),
+                    "bsom_cell_wins": int(sum(r[b]["nbr_cell_acc"] > r[m]["matched"][b][f"{side}_cell_acc"] for r in ok)),
+                }
+            agg[m]["paired"][b] = p
     return agg
+
+
+def fmt(s, digits=2):
+    return f"{s['med']:.{digits}f} [{s['min']:.{digits}f}-{s['max']:.{digits}f}]"
 
 
 def print_table(title: str, agg: dict):
     print(f"\n=== {title} ===")
-    print(f"{'Method':<28} {'Win med%':>8} {'Nbr doc%':>9} {'Nbr cell%':>10} {'Cands':>7} {'Time(s)':>8}")
-    print("-" * 76)
+    print("median [min-max] over runs")
+    print(f"{'Method':<30} {'Win %':>21} {'Nbr doc-vote %':>21} {'Nbr cell-vote %':>21} {'Cands':>8} {'Time(s)':>8}")
+    print("-" * 114)
     for label, key in (("BSom planar (<=4 nbrs)", "bsom_planar"), ("BSom toroidal (4 nbrs)", "bsom_toroidal")):
         a = agg[key]
-        print(f"{label:<28} {a['win_acc_med']:8.2f} {a['nbr_doc_med']:9.2f} {a['nbr_cell_med']:10.2f} {a['nbr_cands_mean']:7.1f} {a['train_s_mean']:8.3f}")
-    a_p = agg["bsom_planar"]
-    print(f"{'Shuffled BSom (100x avg)':<28} {'—':>8} {a_p['shuf_doc_med']:9.2f} {a_p['shuf_cell_med']:10.2f} {a_p['nbr_cands_mean']:7.1f} {'—':>8}")
+        print(f"{label:<30} {fmt(a['win_acc']):>21} {fmt(a['nbr_doc_acc']):>21} {fmt(a['nbr_cell_acc']):>21} "
+              f"{a['nbr_mean_cands']['mean']:8.1f} {a['train_s']['mean']:8.3f}")
+        print(f"{'  shuffled grid':<30} {'-':>21} {fmt(a['shuf_doc_acc']):>21} {fmt(a['shuf_cell_acc']):>21} "
+              f"{a['shuf_mean_cands']['mean']:8.1f} {'-':>8}")
+        print(f"{'  cell-vote ties %':<30} {'':>21} {'':>21} {fmt(a['nbr_cell_tie_pct'], 1):>21}")
     for label, key in (("KMeans (4 nearest)", "kmeans"), ("MiniBatchKMeans (4 nearest)", "minibatch_kmeans")):
         a = agg[key]
-        print(f"{label:<28} {a['win_acc_med']:8.2f} {a['nbr4_doc_med']:9.2f} {a['nbr4_cell_med']:10.2f} {a['nbr4_cands_mean']:7.1f} {a['train_s_mean']:8.3f}")
-        mlbl = f"  └─ cand-matched (m={a['matched_m_med']})"
-        print(f"{mlbl:<28} {'—':>8} {a['matched_doc_med']:9.2f} {'—':>10} {a['matched_cands_mean']:7.1f} {'—':>8}")
+        print(f"{label:<30} {fmt(a['win_acc']):>21} {fmt(a['nbr4_doc_acc']):>21} {fmt(a['nbr4_cell_acc']):>21} "
+              f"{a['nbr4_mean_cands']['mean']:8.1f} {a['train_s']['mean']:8.3f}")
+        for mm in KM_MS:
+            if mm == 4:
+                continue
+            bm = a["by_m"][mm]
+            print(f"{f'  m={mm} nearest':<30} {'-':>21} {fmt(bm['doc_acc']):>21} {fmt(bm['cell_acc']):>21} "
+                  f"{bm['mean_cands']['mean']:8.1f} {'-':>8}")
+        print(f"{'  largest cluster (docs)':<30} {a['largest_cell_docs']['med']:>21.0f}")
+        for b in ("bsom_planar", "bsom_toroidal"):
+            for side in ("lo", "hi"):
+                p = a["paired"][b][side]
+                if p["runs"]:
+                    print(f"  {b} vs {key} m={','.join(map(str, p['m']))} ({side}, {p['km_mean_cands']['mean']:.0f} cands): "
+                          f"BSom wins doc-vote {p['bsom_doc_wins']}/{p['runs']}, cell-vote {p['bsom_cell_wins']}/{p['runs']}")
 
 
 def main():
@@ -379,7 +440,7 @@ def main():
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cpu_count": os.cpu_count(),
-        "omp_num_threads": os.environ.get("OMP_NUM_THREADS", str(os.cpu_count())),
+        "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
         "sparse_som": sparse_som.__version__,
         "numpy": np.__version__,
         "scipy": scipy.__version__,
@@ -390,6 +451,7 @@ def main():
         "nnz": int(X.nnz),
         "n_classes": n_classes,
         "preprocessing": "LIBSVM 1-based -> canonical float32 CSR (input rows already L2-normalized to 1.0)",
+        "bsom_schedule": "linear radius from min(H, W) / 2 to 0.5",
     }
     print("Environment:", json.dumps(env_info, indent=2))
 
@@ -424,19 +486,19 @@ def main():
         results["multi_split_8x8"] = {"per_run": multi_runs, "aggregate": multi_agg}
         print_table("Multi-split 8x8 (splits 42/43/44 x seeds 11/22/33 = 9 runs)", multi_agg)
 
-        # 3. Map size extension: 6x6 (36), 8x8 (64), 12x12 (144) on split=42
-        size_results = {"8x8": base_agg}
+        # 3. Map size extension: 6x6 (36), 12x12 (144) on split=42 (8x8 is the baseline)
         for H, W in ((6, 6), (12, 12)):
             runs = run_single_split(X, y, n_classes, H, W, 8, 42, (11, 22, 33), n_shuffles=args.shuffles)
             agg = aggregate_runs(runs)
-            size_results[f"{H}x{W}"] = agg
             results[f"size_{H}x{W}_split42"] = {"per_seed": runs, "aggregate": agg}
             print_table(f"Map size {H}x{W} ({H*W} units, split=42, seeds 11/22/33, 8 epochs)", agg)
 
+    # Peak RSS of the whole Python process: dataset, scikit-learn models and all runs.
     peak_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
     total_s = time.perf_counter() - t_start
-    results["runtime"] = {"total_wall_s": round(total_s, 2), "peak_rss_mb": round(peak_rss_mb, 1)}
-    print(f"\nTotal elapsed: {total_s:.2f}s | Peak RSS: {peak_rss_mb:.1f} MiB")
+    results["runtime"] = {"total_wall_s": round(total_s, 2), "peak_rss_mb": round(peak_rss_mb, 1),
+                          "peak_rss_scope": "whole Python process (ru_maxrss of RUSAGE_SELF)"}
+    print(f"\nTotal elapsed: {total_s:.2f}s | Peak RSS of the whole process: {peak_rss_mb:.1f} MiB")
 
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
