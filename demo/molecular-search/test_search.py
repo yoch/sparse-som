@@ -2,6 +2,7 @@
 atlas machinery, and (through Node) the search engine of the page."""
 
 import base64
+import csv
 import json
 import shutil
 import subprocess
@@ -88,3 +89,44 @@ def test_encode_refuses_bits_out_of_order_or_range():
 def test_search_engine_in_node():
     run = subprocess.run(["node", "--test", str(HERE / "test_search_core.js")], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.fixture(scope="module")
+def exploratory(tmp_path_factory):
+    out = tmp_path_factory.mktemp("exploratory")
+    assert build_search.main(["--profile", "exploratory-v1", "--out", str(out)]) == 0
+    return out
+
+
+def test_exploratory_profile_extends_the_historical_one_unchanged(built, exploratory):
+    hist, data = load(built), load(exploratory)
+    n = len(hist["ids"])
+    assert data["meta"]["profile"] == "exploratory-v1"
+    assert data["ids"][:n] == hist["ids"] and data["n_bits"][:n] == hist["n_bits"]
+    assert data["meta"]["historical_split"] == hist["meta"]["historical_split"]
+    flat_h = base64.b64decode(hist["fp"])
+    assert base64.b64decode(data["fp"])[:len(flat_h)] == flat_h
+    assert data["on_atlas"] == [1] * n + [0] * (len(data["ids"]) - n)
+    for key in ("tpsa", "hbd", "hba", "scaffold", "series", "names"):
+        assert len(data[key]) == len(data["ids"])
+    # only the added molecules are drawn; the historical drawings are shared
+    assert {p.stem for p in (exploratory / "mol").glob("*.svg")} == set(data["ids"][n:])
+
+
+def test_exploratory_profile_accounts_for_every_fetched_molecule_and_activity(exploratory):
+    data = load(exploratory)
+    text = (exploratory / "activities.js").read_text(encoding="utf-8")
+    acts = json.loads(text[len("window.SEARCH_ACTIVITIES = "):-2].replace("<\\/", "</"))
+    pos = {cid: i for i, cid in enumerate(data["ids"])}
+    alias = {m[0]: kept for kept, pairs in data["merged"].items() for m in pairs}
+    with open(build_search.EXPERIMENTS / "exploratory_v1_series.tsv", encoding="utf-8") as f:
+        fetched = list(csv.DictReader(f, delimiter="\t"))
+    for r in fetched:
+        kept = r["chembl_id"] if r["chembl_id"] in pos else alias[r["chembl_id"]]
+        assert r["series"] in data["series"][pos[kept]]
+    with open(build_search.EXPERIMENTS / "exploratory_v1_activities.tsv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    assert sum(len(v) for v in acts.values()) == len(rows)
+    assert all(data["series"][pos[k]] for k in acts)
+    info = json.loads((exploratory / "build_info.json").read_text())["exploratory"]
+    assert info["dropped"] == 0 and info["added"] == len(data["ids"]) - 3073

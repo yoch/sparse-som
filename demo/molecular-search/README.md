@@ -36,6 +36,21 @@ A static page that compares one molecule of the catalogue with **every other mol
 
 [`search_core.js`](search_core.js) implements the contract. [`test_search_core.js`](test_search_core.js) tests it on small catalogues with answers written by hand: ties, identical fingerprints, scores that round alike, an empty filter, catalogues of 0 and 1 molecules, invalid data.
 
+## Exploratory profile `exploratory-v1`
+
+A second, versioned build of the same page, at `molecular-search/exploratory/`. It keeps the 3,073 historical molecules unchanged and adds 767 molecules of three targeted series: ABL1, BACE1 and HMGCR. They are small molecules measured on these targets, in any clinical phase. Its criteria were written before the data was fetched: [`experiments/EXPLORATORY.md`](experiments/EXPLORATORY.md). The page shows each molecule's series and, on demand, its activity rows of the extract (IC50 or Ki in binding assays), each with its assay, value, units, pChEMBL and document. They are never combined into an "efficacy". The added molecules have no position on the atlas.
+
+```bash
+python3 demo/molecular-search/experiments/fetch_exploratory.py        # ChEMBL API; already done, files committed
+python3 demo/molecular-search/build_search.py --profile exploratory-v1 --out _site/molecular-search/exploratory
+```
+
+The build reads only committed files. [`EXPLORATORY.md`](experiments/EXPLORATORY.md) gives the fetch audit, the counts, the before/after comparison at a constant fingerprint, the cost, and the limits. The series are dense because they come from a few publications.
+
+## Chirality experiment
+
+[`experiments/CHIRALITY.md`](experiments/CHIRALITY.md) compares Morgan r2 2048 without and with chirality encoded, on the historical profile, under criteria written before it ran. The page keeps the achiral fingerprint.
+
 ## What it does not do
 
 - **No structure input.** Drawing a structure or pasting a SMILES would need a fingerprint engine in the browser that matches RDKit's standardization and fingerprints. That is not implemented or tested.

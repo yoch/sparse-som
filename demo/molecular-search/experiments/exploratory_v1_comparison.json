@@ -1,0 +1,234 @@
+{
+ "fingerprint": "Morgan r2, 2048 bits, chirality False; Tanimoto (RDKit BulkTanimotoSimilarity)",
+ "rdkit": "2026.09.3",
+ "profiles": {
+  "historical": 3073,
+  "exploratory-v1": 3840
+ },
+ "exploratory_counts": {
+  "fetched_molecules": 785,
+  "standardization": {
+   "raw_count": 785,
+   "parse_fail": 0,
+   "size_filtered": 0,
+   "duplicates_removed": 18,
+   "kept_unique": 767
+  },
+  "merged_into_historical": 17,
+  "added": 767,
+  "dropped": 0,
+  "by_series": {
+   "ABL1": 300,
+   "BACE1": 300,
+   "HMGCR": 185
+  }
+ },
+ "historical_molecules": {
+  "before": {
+   "n": 3073,
+   "quantiles": {
+    "q10": 0.2743,
+    "q25": 0.3548,
+    "q50": 0.5342,
+    "q75": 0.6974,
+    "q90": 0.8256
+   },
+   "mean": 0.5436,
+   "at_least_0.4": 2115,
+   "at_least_0.6": 1256,
+   "at_least_0.8": 378
+  },
+  "after": {
+   "n": 3073,
+   "quantiles": {
+    "q10": 0.275,
+    "q25": 0.3571,
+    "q50": 0.5366,
+    "q75": 0.6986,
+    "q90": 0.8285
+   },
+   "mean": 0.5453,
+   "at_least_0.4": 2124,
+   "at_least_0.6": 1265,
+   "at_least_0.8": 385
+  },
+  "best_score_higher_after": 91,
+  "best_score_equal": 2982,
+  "crossing": {
+   "0.4": 9,
+   "0.6": 9,
+   "0.8": 7
+  }
+ },
+ "series": {
+  "ABL1": {
+   "members": 300,
+   "added": 293,
+   "already_historical": 7,
+   "already_historical_ids": [
+    "CHEMBL1171837",
+    "CHEMBL1173655",
+    "CHEMBL1200485",
+    "CHEMBL1289494",
+    "CHEMBL1289926",
+    "CHEMBL1421",
+    "CHEMBL1642"
+   ],
+   "best_in_historical": {
+    "n": 293,
+    "quantiles": {
+     "q10": 0.275,
+     "q25": 0.3158,
+     "q50": 0.3704,
+     "q75": 0.4342,
+     "q90": 0.6568
+    },
+    "mean": 0.4082,
+    "at_least_0.4": 105,
+    "at_least_0.6": 37,
+    "at_least_0.8": 7
+   },
+   "best_in_exploratory": {
+    "n": 293,
+    "quantiles": {
+     "q10": 0.5476,
+     "q25": 0.6852,
+     "q50": 0.7627,
+     "q75": 0.84,
+     "q90": 0.9375
+    },
+    "mean": 0.7451,
+    "at_least_0.4": 273,
+    "at_least_0.6": 253,
+    "at_least_0.8": 112
+   },
+   "best_is_same_series": 274
+  },
+  "BACE1": {
+   "members": 300,
+   "added": 300,
+   "already_historical": 0,
+   "already_historical_ids": [],
+   "best_in_historical": {
+    "n": 300,
+    "quantiles": {
+     "q10": 0.234,
+     "q25": 0.2476,
+     "q50": 0.2752,
+     "q75": 0.3117,
+     "q90": 0.347
+    },
+    "mean": 0.2848,
+    "at_least_0.4": 11,
+    "at_least_0.6": 0,
+    "at_least_0.8": 0
+   },
+   "best_in_exploratory": {
+    "n": 300,
+    "quantiles": {
+     "q10": 0.4936,
+     "q25": 0.698,
+     "q50": 0.7948,
+     "q75": 0.8662,
+     "q90": 0.8987
+    },
+    "mean": 0.7524,
+    "at_least_0.4": 277,
+    "at_least_0.6": 257,
+    "at_least_0.8": 142
+   },
+   "best_is_same_series": 279
+  },
+  "HMGCR": {
+   "members": 183,
+   "added": 174,
+   "already_historical": 9,
+   "already_historical_ids": [
+    "CHEMBL1064",
+    "CHEMBL1144",
+    "CHEMBL1200563",
+    "CHEMBL1200788",
+    "CHEMBL1201753",
+    "CHEMBL1487",
+    "CHEMBL1496",
+    "CHEMBL2218894",
+    "CHEMBL503"
+   ],
+   "best_in_historical": {
+    "n": 174,
+    "quantiles": {
+     "q10": 0.2936,
+     "q25": 0.392,
+     "q50": 0.4615,
+     "q75": 0.5244,
+     "q90": 0.6464
+    },
+    "mean": 0.4715,
+    "at_least_0.4": 129,
+    "at_least_0.6": 22,
+    "at_least_0.8": 6
+   },
+   "best_in_exploratory": {
+    "n": 174,
+    "quantiles": {
+     "q10": 0.6667,
+     "q25": 0.7585,
+     "q50": 0.8226,
+     "q75": 0.8792,
+     "q90": 0.978
+    },
+    "mean": 0.8065,
+    "at_least_0.4": 170,
+    "at_least_0.6": 165,
+    "at_least_0.8": 107
+   },
+   "best_is_same_series": 172
+  }
+ },
+ "cost": {
+  "search_engine_node": {
+   "historical": {
+    "molecules": 3073,
+    "k": 10,
+    "decode_ms": 9,
+    "results": 30730,
+    "search_ms": {
+     "median": 0.842,
+     "p90": 0.979,
+     "max": 19.924,
+     "mean": 0.888
+    },
+    "node": "v22.23.5"
+   },
+   "exploratory-v1": {
+    "molecules": 3840,
+    "k": 10,
+    "decode_ms": 11.6,
+    "results": 38400,
+    "search_ms": {
+     "median": 1.096,
+     "p90": 1.296,
+     "max": 4.377,
+     "mean": 1.149
+    },
+    "node": "v22.23.5"
+   }
+  },
+  "bytes": {
+   "historical": {
+    "catalogue_js": 632603,
+    "catalogue_js_gzip": 271729,
+    "smiles_js": 354247,
+    "fingerprints_raw": 277396
+   },
+   "exploratory": {
+    "catalogue_js": 818113,
+    "catalogue_js_gzip": 325334,
+    "smiles_js": 456811,
+    "fingerprints_raw": 365140
+   }
+  },
+  "activities_js": 116225,
+  "new_drawings": 767
+ }
+}

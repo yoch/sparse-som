@@ -1,0 +1,75 @@
+{
+ "fetched_utc": "2026-12-07T10:34:29Z",
+ "audited_utc": "2026-12-07T10:57:52Z",
+ "status": {
+  "activities": 24527044,
+  "chembl_db_version": "ChEMBL_37",
+  "chembl_release_date": "2026-05-01",
+  "compound_records": 3824604,
+  "disinct_compounds": 2921148,
+  "publications": 101100,
+  "status": "UP",
+  "targets": 18552
+ },
+ "series": {
+  "ABL1": {
+   "target": "CHEMBL1862",
+   "activity_rows_for_the_filter": 5055,
+   "activity_rows_read": 1000,
+   "molecules_seen": 588,
+   "molecules_up_to_the_last_kept": 300,
+   "kept": 300,
+   "left_out": {}
+  },
+  "BACE1": {
+   "target": "CHEMBL4822",
+   "activity_rows_for_the_filter": 15237,
+   "activity_rows_read": 1000,
+   "molecules_seen": 810,
+   "molecules_up_to_the_last_kept": 300,
+   "kept": 300,
+   "left_out": {}
+  },
+  "HMGCR": {
+   "target": "CHEMBL402",
+   "activity_rows_for_the_filter": 280,
+   "activity_rows_read": 280,
+   "molecules_seen": 216,
+   "molecules_up_to_the_last_kept": 216,
+   "kept": 185,
+   "left_out": {
+    "CHEMBL1163145": "molecule_type Protein",
+    "CHEMBL1163146": "molecule_type Protein",
+    "CHEMBL1163149": "molecule_type Protein",
+    "CHEMBL1163150": "molecule_type Protein",
+    "CHEMBL1163723": "molecule_type Protein",
+    "CHEMBL1163804": "molecule_type Protein",
+    "CHEMBL1164157": "molecule_type Protein",
+    "CHEMBL1164546": "molecule_type Protein",
+    "CHEMBL1165024": "molecule_type Protein",
+    "CHEMBL1165099": "molecule_type Protein",
+    "CHEMBL1165259": "molecule_type Protein",
+    "CHEMBL258583": "molecule_type Protein",
+    "CHEMBL258999": "molecule_type Protein",
+    "CHEMBL259240": "molecule_type Protein",
+    "CHEMBL261334": "molecule_type Protein",
+    "CHEMBL261621": "molecule_type Protein",
+    "CHEMBL261622": "molecule_type Protein",
+    "CHEMBL261748": "molecule_type Protein",
+    "CHEMBL409841": "molecule_type Protein",
+    "CHEMBL410639": "molecule_type Protein",
+    "CHEMBL411443": "molecule_type Protein",
+    "CHEMBL412295": "molecule_type Protein",
+    "CHEMBL506247": "molecule_type Unknown",
+    "CHEMBL5218794": "molecule_type empty",
+    "CHEMBL5220731": "molecule_type empty",
+    "CHEMBL5278854": "molecule_type empty",
+    "CHEMBL5410416": "molecule_type empty",
+    "CHEMBL5414764": "molecule_type empty",
+    "CHEMBL5427455": "molecule_type empty",
+    "CHEMBL5597939": "molecule_type empty",
+    "CHEMBL6174784": "molecule_type empty"
+   }
+  }
+ }
+}
