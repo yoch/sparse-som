@@ -38,18 +38,27 @@ Protocol:
   6. Extensions: multiple stratified splits (seeds 42, 43, 44) and map sizes
      (6x6, 8x8, 12x12).
 
-Usage:
+The benchmark needs the sparse_som engine of this checkout, not the 0.6.2
+release on PyPI (its BSom has no ``seed`` or ``toroidal`` argument). From the
+repository root:
+
+    python3 -m pip install ./python scikit-learn
     python3 python/examples/news20_neighborhood_benchmark.py
     python3 python/examples/news20_neighborhood_benchmark.py --quick
     python3 python/examples/news20_neighborhood_benchmark.py --json results.json
+
+The JSON output records where sparse_som was imported from and, when pip can
+tell, the commit it was built from (see engine_provenance).
 """
 
 import argparse
 import json
 import os
 import platform
-import resource
+import subprocess
+import sys
 import time
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -66,6 +75,94 @@ from sparse_som import BSom, topology
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA = REPO_ROOT / "datasets" / "news20.scale"
 KM_MS = (1, 2, 3, 4, 5, 6)
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+def peak_rss_mib(platform_name=None, getrusage=None):
+    """Peak resident set size of this whole process in MiB, or None.
+
+    ``ru_maxrss`` is in KiB on Linux and in bytes on macOS. Other platforms
+    (Windows has no ``resource`` module) give None rather than a guess.
+    The arguments only serve the tests.
+    """
+    platform_name = sys.platform if platform_name is None else platform_name
+    if platform_name.startswith("linux"):
+        scale = 1024.0
+    elif platform_name == "darwin":
+        scale = 1024.0 * 1024.0
+    else:
+        return None
+    if getrusage is None:
+        try:
+            import resource
+        except ImportError:
+            return None
+        getrusage = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # noqa: E731
+    try:
+        return getrusage() / scale
+    except (OSError, ValueError):
+        return None
+
+
+def check_engine():
+    """Fail early with an explanation when sparse_som is too old for this benchmark."""
+    # a compiled class has no inspectable signature: build a 1x1 map instead
+    try:
+        BSom(1, 1, 1, seed=0, toroidal=True)
+    except TypeError as e:
+        sys.exit(f"sparse_som {sparse_som.__version__} from {sparse_som.__file__} is too old "
+                 f"for this benchmark (BSom needs seed and toroidal: {e}). Install the engine "
+                 f"of this checkout: python3 -m pip install {REPO_ROOT / 'python'}")
+
+
+def git_revision(path: Path):
+    """Commit of the checkout holding ``path``, with a dirty flag, or None."""
+    try:
+        rev = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+        if rev.returncode != 0:
+            return None
+        dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=10)
+        return {"commit": rev.stdout.strip(), "dirty": bool(dirty.stdout.strip())}
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def engine_provenance():
+    """Where the imported sparse_som comes from, as far as it can be established.
+
+    pip records the commit of a VCS install (``pip install
+    "git+https://github.com/yoch/sparse-som@<commit>#subdirectory=python"``)
+    in direct_url.json. A local install (``pip install ./python``) records
+    only a path, so the commit stays unknown: the script's own commit says
+    nothing about the compiled engine it imports.
+    """
+    info = {"module_path": str(Path(sparse_som.__file__).resolve().parent),
+            "version": sparse_som.__version__, "install_url": None, "commit": None}
+    try:
+        dist = metadata.distribution("sparse_som")
+        direct = dist.read_text("direct_url.json")
+    except metadata.PackageNotFoundError:
+        direct = None
+    if direct:
+        d = json.loads(direct)
+        info["install_url"] = d.get("url")
+        info["commit"] = d.get("vcs_info", {}).get("commit_id")
+    return info
+
+
+def thread_settings():
+    settings = {v: os.environ.get(v, "unset") for v in THREAD_VARS}
+    try:
+        from threadpoolctl import threadpool_info
+        settings["threadpools"] = [
+            {k: p.get(k) for k in ("user_api", "internal_api", "num_threads", "version")}
+            for p in threadpool_info()
+        ]
+    except ImportError:
+        settings["threadpools"] = None
+    return settings
 
 
 def load_news20(path: Path):
@@ -367,6 +464,7 @@ def aggregate_runs(runs):
         for k in ("win_acc", "nbr4_doc_acc", "nbr4_cell_acc", "nbr4_mean_cands",
                   "largest_cell_docs", "train_s"):
             agg[m][k] = summary([r[m][k] for r in runs])
+        agg[m]["n_iter"] = [r[m]["n_iter"] for r in runs]
         agg[m]["by_m"] = {mm: {k: summary([r[m]["by_m"][mm][k] for r in runs])
                               for k in ("doc_acc", "cell_acc", "mean_cands")} for mm in KM_MS}
         # Paired comparison: for each run, BSom against the K-means neighborhoods that
@@ -416,6 +514,7 @@ def print_table(title: str, agg: dict):
             print(f"{f'  m={mm} nearest':<30} {'-':>21} {fmt(bm['doc_acc']):>21} {fmt(bm['cell_acc']):>21} "
                   f"{bm['mean_cands']['mean']:8.1f} {'-':>8}")
         print(f"{'  largest cluster (docs)':<30} {a['largest_cell_docs']['med']:>21.0f}")
+        print(f"{'  iterations per run':<30} {', '.join(map(str, a['n_iter'])):>21}")
         for b in ("bsom_planar", "bsom_toroidal"):
             for side in ("lo", "hi"):
                 p = a["paired"][b][side]
@@ -431,6 +530,9 @@ def main():
     parser.add_argument("--shuffles", type=int, default=100, help="Shuffled-grid placements per run")
     parser.add_argument("--json", type=Path, default=None, help="Optional JSON output path")
     args = parser.parse_args()
+    if args.shuffles < 1:
+        parser.error("--shuffles must be at least 1")
+    check_engine()
 
     t_start = time.perf_counter()
     X, y, classes = load_news20(args.data)
@@ -440,8 +542,10 @@ def main():
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cpu_count": os.cpu_count(),
-        "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
+        "threads": thread_settings(),
         "sparse_som": sparse_som.__version__,
+        "engine_provenance": engine_provenance(),
+        "script_revision": git_revision(Path(__file__).resolve().parent),
         "numpy": np.__version__,
         "scipy": scipy.__version__,
         "scikit_learn": sklearn.__version__,
@@ -453,9 +557,21 @@ def main():
         "preprocessing": "LIBSVM 1-based -> canonical float32 CSR (input rows already L2-normalized to 1.0)",
         "bsom_schedule": "linear radius from min(H, W) / 2 to 0.5",
     }
+    params = {
+        "quick": args.quick,
+        "shuffles": args.shuffles,
+        "epochs": 8,
+        "test_size": 0.20,
+        "init_seeds": [11, 22, 33],
+        "splits": [42] if args.quick else [42, 43, 44],
+        "grids": ["8x8"] if args.quick else ["8x8", "6x6", "12x12"],
+        "kmeans_m": list(KM_MS),
+        "minibatch_batch_size": 1024,
+    }
     print("Environment:", json.dumps(env_info, indent=2))
 
-    results = {"env": env_info}
+    print("Parameters:", json.dumps(params))
+    results = {"env": env_info, "params": params}
 
     # 1. Baseline protocol (Issue #28): 8x8, split=42, seeds 11, 22, 33, 8 epochs
     base_runs = run_single_split(X, y, n_classes, 8, 8, 8, 42, (11, 22, 33), n_shuffles=args.shuffles)
@@ -494,16 +610,19 @@ def main():
             print_table(f"Map size {H}x{W} ({H*W} units, split=42, seeds 11/22/33, 8 epochs)", agg)
 
     # Peak RSS of the whole Python process: dataset, scikit-learn models and all runs.
-    peak_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    peak = peak_rss_mib()
     total_s = time.perf_counter() - t_start
-    results["runtime"] = {"total_wall_s": round(total_s, 2), "peak_rss_mb": round(peak_rss_mb, 1),
+    results["runtime"] = {"total_wall_s": round(total_s, 2),
+                          "peak_rss_mib": None if peak is None else round(peak, 1),
                           "peak_rss_scope": "whole Python process (ru_maxrss of RUSAGE_SELF)"}
-    print(f"\nTotal elapsed: {total_s:.2f}s | Peak RSS of the whole process: {peak_rss_mb:.1f} MiB")
+    rss = "unavailable on this platform" if peak is None else f"{peak:.1f} MiB"
+    print(f"\nTotal elapsed: {total_s:.2f}s | Peak RSS of the whole process: {rss}")
 
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump(results, f, indent=2)
+            json.dump(results, f, indent=1)
+            f.write("\n")
         print(f"Wrote {args.json}")
 
 
