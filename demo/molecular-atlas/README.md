@@ -29,7 +29,7 @@ The page is built by the [`pages` workflow](../../.github/workflows/pages.yml) a
   - Toroidal `RECT` topology.
   - Prototypes initialized from distinct training rows (`-I`).
   - `OMP_NUM_THREADS=2`.
-- **Measured cost:** **0.24 s** training time (0.25 s wall time) and **10 MiB** peak RSS of the `sparse-bsom` process, on a 4-CPU Linux x86_64 machine. The Pages build records its own timings on the GitHub runner.
+- **Measured cost:** **0.29 s** training time (0.30 s wall time) and **10 MiB** peak RSS of the `sparse-bsom` process, on a 4-CPU Linux x86_64 machine. The Pages build records its own timings on the GitHub runner.
 - **Map quality:**
   - `176 / 180` occupied cells (empty cells are marked in the UI);
   - held-out QE = `5.268`, toroidal held-out TE = `0.4114` (reference TE = `0.3702`);
@@ -43,23 +43,23 @@ The page is built by the [`pages` workflow](../../.github/workflows/pages.yml) a
 
 Training uses **Euclidean distance** (`BSom`). Retrieval is evaluated with **exact binary Tanimoto similarity**: 615 held-out queries against the 2,458 reference compounds (mean true top-1 Tanimoto = `0.5159`).
 
-Recall@k is the fraction of a query's k nearest reference molecules that are among its candidates. When several molecules tie at the k-th similarity, any of them counts, up to k.
+Recall@k is the fraction of a query's k nearest reference molecules that are among its candidates. The molecules strictly more similar than the k-th one count one each. The molecules tied with the k-th one share the remaining places, so a tied candidate never stands in for a missed, more similar one. This is the best recall over the admissible sets of k nearest neighbors. [`retrieval_metrics.py`](retrieval_metrics.py) computes it, and [`test_retrieval_metrics.py`](test_retrieval_metrics.py) checks it against an enumeration of these sets.
 
 | Strategy | Mean cands | Median cands | % of library | Recall@1 | Recall@5 | Recall@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Toroidal `BSom`: winning cell alone | 18.3 | 17.0 | 0.74 % | 63.74 % | 50.37 % | 42.65 % |
-| Toroidal `BSom`: winning + 4 orthogonal neighbors | 75.5 | 76.0 | 3.07 % | 72.68 % | 62.93 % | 55.92 % |
-| Toroidal `BSom`: winning + 8 Moore neighbors | 131.3 | 134.0 | 5.34 % | 76.75 % | 69.30 % | 63.69 % |
-| Shuffled grid: winning + 4 neighbors (50× avg) | 72.66 | 72.04 | 2.96 % | 64.60 % | 51.61 % | 44.09 % |
-| Shuffled grid: winning + 8 neighbors (50× avg) | 127.1 | 126.86 | 5.17 % | 65.34 % | 52.72 % | 45.38 % |
-| K-means (`K=180`): winning cluster | 71.5 | 50.0 | 2.91 % | 67.15 % | 58.83 % | 50.52 % |
-| K-means (`K=180`): 2 nearest centroids | 162.2 | 167.0 | 6.60 % | 79.51 % | 71.41 % | 64.16 % |
-| K-means (`K=180`): 5 nearest centroids | 416.1 | 427.0 | 16.93 % | 89.27 % | 83.28 % | 78.46 % |
-| PCA-2D quantile grid (`12×15`): winning + 8 neighbors | 125.6 | 124.0 | 5.11 % | 56.10 % | 43.67 % | 38.23 % |
+| Toroidal `BSom`: winning cell alone | 18.3 | 17 | 0.74 % | 63.74 % | 50.11 % | 42.50 % |
+| Toroidal `BSom`: winning + 4 orthogonal neighbors | 75.5 | 76 | 3.07 % | 72.68 % | 62.70 % | 55.72 % |
+| Toroidal `BSom`: winning + 8 Moore neighbors | 131.3 | 134 | 5.34 % | 76.75 % | 68.98 % | 63.38 % |
+| Shuffled grid: winning + 4 neighbors (50× avg) | 72.66 | 72.04 | 2.96 % | 64.60 % | 51.34 % | 43.93 % |
+| Shuffled grid: winning + 8 neighbors (50× avg) | 127.1 | 126.86 | 5.17 % | 65.34 % | 52.45 % | 45.21 % |
+| K-means (`K=180`): winning cluster | 71.5 | 50 | 2.91 % | 67.15 % | 58.50 % | 50.23 % |
+| K-means (`K=180`): 2 nearest centroids | 162.2 | 167 | 6.60 % | 79.51 % | 71.09 % | 63.85 % |
+| K-means (`K=180`): 5 nearest centroids | 416.1 | 427 | 16.93 % | 89.27 % | 82.99 % | 77.95 % |
+| PCA-2D quantile grid (`12×15`): winning + 8 neighbors | 125.6 | 124 | 5.11 % | 56.10 % | 43.25 % | 37.93 % |
 
 K-means starts from 180 distinct reference rows drawn with the split's generator, not from the BSom's initial codebook.
 
-- **At about 3 % of the library:** the winning cell and its 4 neighbors beat the shuffled placement of the same cells (+8.1 points Recall@1, +11.8 points Recall@10) and the winning K-means cluster (+5.5 / +5.4 points).
+- **At about 3 % of the library:** the winning cell and its 4 neighbors beat the shuffled placement of the same cells (+8.1 points Recall@1, +11.8 points Recall@10) and the winning K-means cluster (+5.5 / +5.5 points).
 - **At 5 to 7 %:** K-means is not beaten. Its 2 nearest clusters (6.6 %) reach 79.5 % Recall@1, against 76.8 % for the winning cell and its 8 neighbors (5.3 %).
 - **What the map adds:** neighboring cells hold similar molecules. Compared with a shuffled grid, the 8 neighbors raise Recall@1 from 65.3 % to 76.8 %, and the map beats a PCA-2D grid of the same size by 20.7 points of Recall@1.
 
@@ -74,6 +74,12 @@ python3 demo/molecular-atlas/build_atlas.py --out _site/x   # write the page els
 ```
 
 The script rewrites `metrics.json` and writes `index.html`. That page is ignored by git.
+
+The recall tests need only `numpy` and `pytest`; the `pages` workflow runs them before each build:
+
+```bash
+python3 -m pytest demo/molecular-atlas
+```
 
 ## License
 

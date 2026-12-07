@@ -21,8 +21,8 @@ Pipeline:
   6. Evaluate exact binary Tanimoto recall@1/5/10 and candidate counts on held-out
      queries for: winning cell alone, winning + 4 orthogonal neighbors, winning + 8
      Moore neighbors, shuffled-grid baseline (50 permutations), K-means (K=180) and a
-     PCA-2D grid. Ties count: a candidate is a true k-nearest neighbor when its
-     Tanimoto similarity is at least the k-th best one.
+     PCA-2D grid. With ties at the k-th similarity, the tied molecules share the
+     places left by the strictly more similar ones.
   7. Render RDKit 2D SVG drawings for up to 3 closest exemplars per occupied cell
      and emit a self-contained static HTML demo (index.html, not committed: the
      GitHub Pages workflow builds it) and summary metrics (metrics.json).
@@ -36,6 +36,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -50,6 +51,10 @@ from rdkit.Chem.MolStandardize import rdMolStandardize
 from rdkit.Chem.Scaffolds import MurckoScaffold
 
 from sparse_som import FrozenProjector, topology
+
+# the helper module next to this script, also under python -P or -I
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retrieval_metrics import kth_thresholds, recall_at_k  # noqa: E402
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -476,8 +481,11 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     """Exact binary Tanimoto recall@k and candidate counts for held-out queries.
 
     recall@k is the fraction of the k nearest reference molecules (by exact
-    Tanimoto similarity) found among the candidates; with ties at the k-th
-    similarity, any molecule at least as similar counts (at most k of them).
+    Tanimoto similarity) found among the candidates. The molecules strictly
+    more similar than the k-th one are all among the k nearest and count one
+    each; the molecules tied with the k-th one share the remaining places, so
+    a tied candidate never stands in for a missed, strictly more similar one
+    (see retrieval_metrics.py).
     """
     U = H * W
     N_qry = X_qry.shape[0]
@@ -489,10 +497,12 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     inter = X_qry.dot(X_ref.T).toarray().astype(np.float64)
     union = qry_bits[:, None] + ref_bits[None, :] - inter
     tanimoto = np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
-    # the k-th best similarity of each query
-    best = -np.sort(-tanimoto, axis=1)[:, :max(KS)]
-    kth = {k: best[:, k - 1] for k in KS}
-    mean_top1_tanimoto = float(np.mean(best[:, 0]))
+    # per query, the k-th best similarity and the number of reference
+    # molecules strictly more similar than it
+    kth, n_above = {}, {}
+    for k in KS:
+        kth[k], n_above[k] = kth_thresholds(tanimoto, k)
+    mean_top1_tanimoto = float(np.mean(tanimoto.max(axis=1)))
 
     def score(cands_of):
         """cands_of(i): the candidate reference rows of query i (no duplicates)."""
@@ -503,7 +513,7 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
             counts[i] = len(cands)
             sims = tanimoto[i, cands]
             for k in KS:
-                recalls[k][i] = min(k, int(np.count_nonzero(sims >= kth[k][i]))) / k
+                recalls[k][i] = recall_at_k(sims, kth[k][i], n_above[k][i], k)
         return {
             "mean_candidates": round(float(np.mean(counts)), 1),
             "median_candidates": round(float(np.median(counts)), 1),
@@ -582,7 +592,7 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
         "n_reference": int(N_ref),
         "n_queries": int(N_qry),
         "mean_true_top1_tanimoto": round(mean_top1_tanimoto, 4),
-        "recall_ties": "a candidate counts when its Tanimoto similarity is at least the k-th best (at most k)",
+        "recall_ties": "candidates strictly more similar than the k-th neighbor count one each; candidates tied with it fill the remaining places",
         "bsom_winning_cell": som_win,
         "bsom_win_plus_4nbr": som_nbr4,
         "bsom_win_plus_8nbr": som_nbr8,
@@ -894,7 +904,7 @@ function renderBenchmark() {{
     `Mean occupancy of the cells on the first/last rows and columns of the array vs the others = ${{m.diagnostics.border_mean_occupancy}} / ${{m.diagnostics.interior_mean_occupancy}} mols/cell (a control: the torus has no edge); ` +
     `intra-cell Tanimoto = ${{m.diagnostics.intra_cell_mean_tanimoto}} vs global ${{m.diagnostics.global_mean_tanimoto}}; ` +
     `Murcko scaffold +1-ring co-location = ${{m.diagnostics.murcko_ring1_pct}}%. ` +
-    `Recall@k: fraction of the k nearest reference molecules (exact Tanimoto) among the candidates; with ties at the k-th similarity, any molecule at least as similar counts.`;
+    `Recall@k: fraction of the k nearest reference molecules (exact Tanimoto) among the candidates; the molecules tied with the k-th one share the places left by the strictly more similar ones.`;
 
   const rows = [
     ["Toroidal BSom — winning cell alone", ev.bsom_winning_cell],
