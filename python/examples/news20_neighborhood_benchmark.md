@@ -124,7 +124,16 @@ The benchmark needs the `sparse_som` engine of this repository at the commit of 
    python3 python/examples/news20_neighborhood_benchmark.py --quick --shuffles 5                                     # smoke test, as in CI
    ```
 
-The JSON output records the path and version of the imported `sparse_som`, under `env.engine_provenance`. A local install (`pip install ./python`) records only a path, so the engine commit stays `null`. The script's own commit (`env.script_revision`) does not identify the compiled engine. To record the engine commit as well, install it from git:
+The JSON output records, under `env.engine_provenance`, the imported `sparse_som` package and native extension files and the version.
+
+- **Engine commit.** It is recorded only when an installed distribution lists these very files, with the hashes of its `RECORD`, and pip recorded a VCS commit for it in `direct_url.json`.
+- **When it stays `null`.** `commit_status` says why. Typical cases:
+  - a local install (`pip install ./python` records only a path);
+  - a copy or an in-place build imported from `PYTHONPATH`, even in front of a VCS install, whose record describes other files;
+  - files changed since the install.
+- **The script's own commit** (`env.script_revision`) does not identify the compiled engine.
+
+To record the engine commit as well, install it from git:
 
 ```bash
 python3 -m pip install "git+https://github.com/yoch/sparse-som@<commit>#subdirectory=python"

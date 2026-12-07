@@ -52,6 +52,8 @@ tell, the commit it was built from (see engine_provenance).
 """
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import platform
@@ -129,26 +131,61 @@ def git_revision(path: Path):
         return None
 
 
+def _recorded_hash_matches(recorded, real: Path) -> bool:
+    """Whether ``real`` has the hash that the distribution's RECORD lists for it."""
+    if recorded.hash is None:
+        return False
+    digest = hashlib.new(recorded.hash.mode, real.read_bytes()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode() == recorded.hash.value
+
+
 def engine_provenance():
     """Where the imported sparse_som comes from, as far as it can be established.
 
     pip records the commit of a VCS install (``pip install
     "git+https://github.com/yoch/sparse-som@<commit>#subdirectory=python"``)
-    in direct_url.json. A local install (``pip install ./python``) records
-    only a path, so the commit stays unknown: the script's own commit says
-    nothing about the compiled engine it imports.
+    in direct_url.json. That record only describes the imported engine when
+    its distribution lists the imported package and native extension files,
+    with the same hashes: a copy or an in-place build placed before the
+    installation on sys.path would otherwise inherit its commit. A local
+    install (``pip install ./python``) records only a path, so its commit
+    stays unknown. The script's own commit says nothing about the engine.
+
+    ``commit`` is set only when that association holds; ``commit_status``
+    says why it is null otherwise.
     """
-    info = {"module_path": str(Path(sparse_som.__file__).resolve().parent),
-            "version": sparse_som.__version__, "install_url": None, "commit": None}
-    try:
-        dist = metadata.distribution("sparse_som")
-        direct = dist.read_text("direct_url.json")
-    except metadata.PackageNotFoundError:
-        direct = None
-    if direct:
-        d = json.loads(direct)
-        info["install_url"] = d.get("url")
-        info["commit"] = d.get("vcs_info", {}).get("commit_id")
+    import sparse_som.som as extension
+    pkg = Path(sparse_som.__file__).resolve()
+    ext = Path(extension.__file__).resolve()
+    info = {"package_file": str(pkg), "extension_file": str(ext), "version": sparse_som.__version__,
+            "distribution": None, "install_url": None, "commit": None, "commit_status": None}
+
+    found = {}
+    for dist in metadata.distributions(name="sparse_som"):
+        recorded = {Path(f.locate()).resolve(): f for f in (dist.files or ())}
+        if pkg in recorded and ext in recorded:
+            found[str(Path(dist.locate_file("")).resolve())] = (dist, recorded[pkg], recorded[ext])
+    if not found:
+        info["commit_status"] = ("unknown: no installed sparse_som distribution lists the imported files "
+                                 "(a copy, an in-place build or a directory on PYTHONPATH)")
+        return info
+    if len(found) > 1:
+        info["commit_status"] = "unknown: several distributions list the imported files"
+        return info
+    (location, (dist, rec_pkg, rec_ext)), = found.items()
+    info["distribution"] = location
+    if not (_recorded_hash_matches(rec_pkg, pkg) and _recorded_hash_matches(rec_ext, ext)):
+        info["commit_status"] = "unknown: the imported files differ from those the distribution recorded"
+        return info
+    direct = dist.read_text("direct_url.json")
+    if not direct:
+        info["commit_status"] = "unknown: no direct_url.json (installed from an index or a wheel file)"
+        return info
+    d = json.loads(direct)
+    info["install_url"] = d.get("url")
+    info["commit"] = d.get("vcs_info", {}).get("commit_id")
+    info["commit_status"] = ("recorded by pip for a VCS install of these files" if info["commit"]
+                             else "unknown: local or archive install, pip records no commit")
     return info
 
 
