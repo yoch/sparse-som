@@ -43,14 +43,16 @@ Values are given as the median over runs, with the range in brackets. The winnin
 
 - Linux x86_64 with 4 CPUs, `OMP_NUM_THREADS=2` and `OPENBLAS_NUM_THREADS=2`.
 - Python 3.13.18, `numpy` 2.5.5, `scipy` 1.18.1, `scikit-learn` 1.9.1.
-- `sparse_som` engine: pip install from commit `054ce4f` (master, the base of this benchmark), which pip records. Its `__version__` is 0.6.2, but it is **not** the 0.6.2 release (see [Run](#run)).
-- Script: commit `f1f899a`.
-- Full benchmark: 91.6 s.
-- Peak RSS of **the whole Python process** (dataset, scikit-learn models and every run): 459 MiB.
+- `sparse_som` engine: pip install from git at commit `054ce4f` (master, the base of this benchmark).
+  - Its `__version__` is 0.6.2, but it is **not** the 0.6.2 release (see [Run](#run)).
+  - The JSON ties this commit to the imported package and extension files.
+- Script: commit `040f6d1`, clean checkout.
+- Full benchmark: 97.3 s.
+- Peak RSS of **the whole Python process** (dataset, scikit-learn models and every run): 461 MiB.
   - Measured on Linux (`ru_maxrss` in KiB). The script converts the macOS value, which is in bytes.
   - Elsewhere, Windows included, the value is reported as unavailable.
 
-[`news20_neighborhood_benchmark.json`](news20_neighborhood_benchmark.json) holds every per-run value of this run, with its parameters, thread settings and provenance. Timings and peak RSS vary between machines and runs; the accuracies and candidate counts do not change between runs on this machine.
+[`news20_neighborhood_benchmark.json`](news20_neighborhood_benchmark.json) holds every per-run value of this run, with its parameters, thread settings and provenance. The earlier reference run, by script `f1f899a` with the same engine, gave the same accuracies, candidate counts and iteration counts. Timings and peak RSS vary between machines and runs; the accuracies and candidate counts do not change between runs on this machine.
 
 Across platforms, the CI quick run (8×8, split 42, 5 permutations) gives identical `BSom` results on Linux, macOS and Windows. The scikit-learn K-means results differ slightly on macOS: 13.49 % instead of 13.43 % for the 4 nearest centroids, document vote. Small differences in the K-means rows on another platform are therefore expected.
 
@@ -109,7 +111,7 @@ Paired wins of the planar `BSom` against `KMeans`, document vote:
 
 The benchmark needs the `sparse_som` engine of this repository at the commit of the script or later. The 0.6.2 release on PyPI (tag `0.6.2`, commit `51a766b`) is too old: its `BSom` takes neither `seed` nor `toroidal`, although the development version also reports `0.6.2`. The script checks this and stops with the install command.
 
-1. Check out the commit to test. The results above use script `f1f899a` and engine `054ce4f`.
+1. Check out the commit to test. The results above use script `040f6d1` and engine `054ce4f`.
 2. Install the engine from that checkout, with the dependencies: Python ≥ 3.9, a C++11 compiler (with OpenMP for multithreading), `numpy`, `scipy` and `scikit-learn`. The versions above are the tested ones.
 
    ```bash
