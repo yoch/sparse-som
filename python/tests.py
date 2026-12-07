@@ -623,6 +623,25 @@ def test_dimension_mismatch(cls, ncols):
 
 
 @pytest.mark.parametrize('cls', ENGINES)
+@pytest.mark.parametrize('h,w', [(0, 1), (1, 0), (0, 0)])
+@pytest.mark.parametrize('toroidal', [False, True])
+def test_empty_grid_rejected(cls, h, w, toroidal):
+    # a map with no unit used to crash the BMU search (SIGSEGV)
+    msg = r'map height and width must be positive, got %d x %d' % (h, w)
+    with pytest.raises(ValueError, match=msg):
+        cls(h, w, 1, toroidal=toroidal)
+    clf = SomClassifier(cls, h, w, 1)
+    with pytest.raises(ValueError, match=msg):
+        clf.fit(sp.csr_matrix(np.ones((2, 1), dtype=np.float32)), [0, 1])
+
+
+@pytest.mark.parametrize('cls', ENGINES)
+def test_one_unit_grid(cls):
+    som = cls(1, 1, 1)
+    np.testing.assert_array_equal(som.bmus(sp.csr_matrix(np.ones((2, 1), dtype=np.float32))), [[0, 0], [0, 0]])
+
+
+@pytest.mark.parametrize('cls', ENGINES)
 def test_classifier_predict_dimension_mismatch(cls):
     X = sp.random(8, 4, density=0.5, format='csr', dtype='f', random_state=0)
     clf = SomClassifier(cls, 2, 2)

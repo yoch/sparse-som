@@ -472,9 +472,9 @@ cdef class BSom:
     Uses the batch algorithm and can take advantage
     from multi-core processors to learn efficiently.
 
-    :param h: the network height
+    :param h: the network height (at least 1, `ValueError` otherwise)
     :type h: int
-    :param w: the network width
+    :param w: the network width (at least 1, `ValueError` otherwise)
     :type w: int
     :param d: the dimension of input vectors
     :type d: int
@@ -760,9 +760,9 @@ cdef class Som:
     """\
     Uses the SD-SOM algorithm (online learning).
 
-    :param h: the network height
+    :param h: the network height (at least 1, `ValueError` otherwise)
     :type h: int
-    :param w: the network width
+    :param w: the network width (at least 1, `ValueError` otherwise)
     :type w: int
     :param d: the dimension of input vectors
     :type d: int

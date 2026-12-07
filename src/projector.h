@@ -44,7 +44,7 @@ public:
         m_height(height), m_width(width), m_dim(dim), m_nunits(height * width),
         m_topo(topo), m_toroidal(toroidal), m_wt(dim * m_nunits), m_w2(m_nunits, 0.)
     {
-        check_toroidal_grid(topo, toroidal, height);
+        check_grid(topo, toroidal, height, width);
         store(codebook, dim, 0, m_nunits, 0, dim);
     }
 

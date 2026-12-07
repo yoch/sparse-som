@@ -467,6 +467,14 @@ static void test_projector_file_errors()
     try { som::Projector<float> p(cb, 3, 2, 1, som::HEXA, true); }
     catch (const std::invalid_argument& e) { err = e.what(); }
     CHECK(err.find("even number of rows") != string::npos);
+    // a map with no unit
+    for (size_t h : {0, 1})
+    {
+        err.clear();
+        try { som::Projector<float> p(cb, h, 1 - h, 1, som::RECT); }
+        catch (const std::invalid_argument& e) { err = e.what(); }
+        CHECK(err == "map height and width must be positive, got " + to_string(h) + " x " + to_string(1 - h));
+    }
     remove("test_bad.bin");
 }
 
@@ -507,6 +515,25 @@ static void test_toroidal_distances()
             CHECK(count == 6);
         }
     }
+}
+
+// a map with no unit is rejected by the constructor, before any allocation
+// (the BMU search used to read past an empty codebook)
+template<class SOM>
+static void test_empty_grid()
+{
+    const size_t sizes[][2] = {{0, 1}, {1, 0}, {0, 0}};
+    for (const auto& hw : sizes)
+        for (bool toroidal : {false, true})
+        {
+            string err;
+            try { SOM bad(hw[0], hw[1], 3, som::RECT, 0, 0, toroidal); }
+            catch (const std::invalid_argument& e) { err = e.what(); }
+            CHECK(err == "map height and width must be positive, got "
+                         + to_string(hw[0]) + " x " + to_string(hw[1]));
+        }
+    SOM one(1, 1, 3);   // the smallest map is still accepted
+    CHECK(one.getx() == 1 && one.gety() == 1);
 }
 
 template<class SOM>
@@ -732,6 +759,8 @@ int main()
     test_projector_sources<som::BSom, float>();
     test_projector_file_errors();
     test_toroidal_distances();
+    test_empty_grid<som::Som>();
+    test_empty_grid<som::BSom>();
     test_toroidal_som_behavior<som::Som>();
     test_toroidal_som_behavior<som::BSom>();
     test_toroidal_online_update_wraps();

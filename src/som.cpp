@@ -49,7 +49,7 @@ Som::Som(size_t h, size_t w, size_t d, topology topo, int verbose, long long see
     m_verbose(verbose),
     m_rng(make_seed(seed))
 {
-    check_toroidal_grid(m_topo, m_toroidal, m_height);
+    check_grid(m_topo, m_toroidal, m_height, m_width);
     codebook = new double[h*w*d];
 
     // randomly init values
