@@ -145,6 +145,14 @@ const readSelection = page => page.evaluate(() => {
   await d.page.waitForFunction(() => M.id[selected] === "CHEMBL1642");
   check(/CHEMBL941 has the same standardized structure and was merged into it/.test(await d.page.textContent("#msg")) &&
     /merged into this one/.test(await d.page.textContent("#props")), "a merged ID (CHEMBL941) opens the kept entry (CHEMBL1642), and both the message and the card say so");
+  // the kept entry still selected: an unknown ID, then the merged ID again, must not leave the error message
+  await d.page.evaluate(() => { location.hash = "#mol=NOT_AN_ID"; });
+  await d.page.waitForTimeout(100);
+  await d.page.evaluate(() => { location.hash = "#mol=CHEMBL941"; });
+  await d.page.waitForTimeout(100);
+  const backAlias = await d.page.evaluate(() => ({ id: M.id[selected], msg: document.querySelector("#msg").textContent }));
+  check(backAlias.id === "CHEMBL1642" && /CHEMBL941 has the same standardized structure and was merged into it/.test(backAlias.msg) && !/not in this catalogue/.test(backAlias.msg),
+    `going back to a merged ID of the selected entry replaces the error message ("${backAlias.msg}")`);
   // descriptors: on the card and as a coloring, with their units
   const desc = await d.page.evaluate(() => ({ props: document.querySelector("#props").textContent, tpsa: M.tpsa[selected], hbd: M.hbd[selected], hba: M.hba[selected] }));
   check(desc.props.includes(`TPSA ${desc.tpsa} Å²`) && desc.props.includes(`H-bond donors ${desc.hbd}`) && desc.props.includes(`acceptors ${desc.hba}`), "the card shows TPSA (Å²) and the H-bond donor and acceptor counts");
@@ -188,6 +196,12 @@ const readSelection = page => page.evaluate(() => {
   await d2.page.waitForTimeout(100);
   check(await d2.page.evaluate(id => M.id[selected] === id, valid) && /NOT_AN_ID_EITHER is not in this catalogue/.test(await d2.page.textContent("#msg")),
     "a later change to an unknown ID is reported and keeps the selection");
+  // back to the address of the molecule still selected: the error message must not stay
+  await d2.page.evaluate(id => { location.hash = "#mol=" + encodeURIComponent(id); }, valid);
+  await d2.page.waitForTimeout(100);
+  const back = await d2.page.evaluate(() => ({ id: M.id[selected], msg: document.querySelector("#msg").textContent }));
+  check(back.id === valid && /^Located /.test(back.msg) && back.msg.includes(valid) && !/not in this catalogue/.test(back.msg),
+    `going back to the address of the selected molecule replaces the error message ("${back.msg}")`);
   check(d2.errors.length === 0, "no console error across these changes");
   await d2.page.close();
 

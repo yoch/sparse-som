@@ -784,8 +784,9 @@ function fromHash() {
   let i = ID_INDEX.get(id), note = "";
   if (i === undefined && MERGED_INDEX.has(id)) { i = MERGED_INDEX.get(id); note = ` — ${id} has the same standardized structure and was merged into it`; }
   if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return "unknown"; }
+  // already selected (e.g. back from an unknown ID): refresh the message, which may still report an error
   if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})${note}`);
-  else if (note) $("msg").textContent = `${M.name[i]} (${M.id[i]})${note}`;
+  else $("msg").textContent = `Located ${M.name[i]} (${M.id[i]})${note}`;
   return "ok";
 }
 window.addEventListener("hashchange", fromHash);
