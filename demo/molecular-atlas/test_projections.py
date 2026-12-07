@@ -47,20 +47,34 @@ def test_pca_sign_convention_makes_axes_unique():
     assert np.allclose(axes, axes2) and np.allclose(mu, mu2)
 
 
+def clustered(n_per, d=240, n_clusters=3, seed=0):
+    """Fingerprints of disjoint bit blocks, one block per cluster."""
+    g = np.random.default_rng(seed)
+    block = d // n_clusters
+    X = np.zeros((n_per * n_clusters, d), dtype=bool)
+    labels = np.repeat(np.arange(n_clusters), n_per)
+    for i, c in enumerate(labels):
+        bits = c * block + g.choice(block, size=12, replace=False)
+        X[i, bits] = True
+    return X, labels
+
+
 def test_umap_smoke_fits_references_only():
     pytest.importorskip("umap")
-    X_ref = fingerprints(150, seed=5)
+    X_ref, ref_lab = clustered(50, seed=5)
+    X_q1, q_lab = clustered(10, seed=6)
+    X_q2, _ = clustered(10, seed=7)
     kw = dict(n_neighbors=8, seed=0, n_epochs=30)
-    Z_ref, Z_q1 = projections.fit_umap(X_ref, fingerprints(30, seed=6), **kw)
-    Z_ref2, Z_q2 = projections.fit_umap(X_ref, fingerprints(30, seed=7), **kw)
+    Z_ref, Z_q1 = projections.fit_umap(X_ref, X_q1, **kw)
+    Z_ref2, _ = projections.fit_umap(X_ref, X_q2, **kw)
     assert Z_ref.shape == (150, 2) and Z_q1.shape == (30, 2)
     assert np.isfinite(Z_ref).all() and np.isfinite(Z_q1).all()
     # other queries leave the reference embedding unchanged: they take no part in the fit
     assert np.array_equal(Z_ref, Z_ref2)
-    # a query equal to a reference lands near it
-    Z_ref3, Z_same = projections.fit_umap(X_ref, X_ref[:5], **kw)
-    spread = np.ptp(Z_ref3, axis=0).max()
-    assert np.max(np.linalg.norm(Z_same - Z_ref3[:5], axis=1)) < 0.25 * spread
+    # transform puts each query with the references of its cluster (no shared bit across clusters)
+    centers = np.array([Z_ref[ref_lab == c].mean(axis=0) for c in range(3)])
+    nearest = np.argmin(((Z_q1[:, None, :] - centers[None]) ** 2).sum(axis=2), axis=1)
+    assert np.array_equal(nearest, q_lab)
 
 
 def test_umap_uses_the_jaccard_distance():
