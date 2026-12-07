@@ -763,7 +763,9 @@ function fromHash() {
   try { id = decodeURIComponent(m[1]); } catch (e) { id = m[1]; }
   const i = ID_INDEX.get(id);
   if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return "unknown"; }
+  // already selected (e.g. back from an unknown ID): refresh the message, which may still report an error
   if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})`);
+  else $("msg").textContent = `Located ${M.name[i]} (${M.id[i]})`;
   return "ok";
 }
 window.addEventListener("hashchange", fromHash);
