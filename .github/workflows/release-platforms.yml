@@ -1,0 +1,91 @@
+name: release platforms
+
+# Slow or seldom-changing checks, run for a release only, not on every pull
+# request: macOS (Apple clang with Homebrew's libomp, #3) and the news20
+# benchmark example on the three platforms (its peak RSS units differ between
+# Linux and macOS, and Windows has no resource module). Push the release tag,
+# or run this workflow by hand on the commit to release. A pull request that
+# changes this file runs it too.
+on:
+  push:
+    tags: ["*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release-platforms.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-macos:
+    name: macos-latest / Python 3.13 / numpy
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install libomp
+        run: brew install libomp
+      # from the sdist, in an isolated build, as in tests.yml
+      - name: Build the sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --sdist --outdir dist python
+      - name: Install the sdist
+        run: python -m pip install numpy scipy scikit-learn pytest dist/*.tar.gz
+      - name: Test
+        working-directory: ${{ runner.temp }}
+        run: python -W error::SyntaxWarning -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
+      - name: Check the OpenMP build
+        working-directory: ${{ runner.temp }}
+        run: python -c "import sparse_som.som as m; print('OpenMP:', m._HAS_OPENMP); assert m._HAS_OPENMP"
+
+  native-macos:
+    name: native (C++ library and CLI) / macos-latest
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install libomp
+        run: brew install libomp
+      - name: Check the OpenMP flags
+        run: |
+          flags=$(sh src/openmp-flags.sh g++)
+          echo "OpenMP flags: $flags"
+          case "$flags" in *fopenmp*) ;; *) exit 1 ;; esac
+      - name: Build the CLI tools
+        run: make -C src all
+      - name: Native tests
+        run: make -C src test
+
+  examples:
+    name: examples / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install libomp (macOS)
+        if: runner.os == 'macOS'
+        run: brew install libomp
+      - name: Install
+        run: python -m pip install numpy scipy scikit-learn threadpoolctl pytest ./python
+      # Run outside the checkout, so that the installed (compiled) package is
+      # imported, not python/sparse_som.
+      - name: Test the benchmark helpers
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: python -m pytest -q -p no:cacheprovider "$GITHUB_WORKSPACE/python/examples/test_news20_neighborhood_benchmark.py"
+      - name: Quick benchmark run
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "2"
+          OPENBLAS_NUM_THREADS: "2"
+        run: python "$GITHUB_WORKSPACE/python/examples/news20_neighborhood_benchmark.py" --quick --shuffles 5 --json quick.json
