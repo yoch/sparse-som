@@ -26,7 +26,7 @@ The catalogue is this clinical subset of ChEMBL_37, not all of ChEMBL. The page 
 
 From the selected molecule, "Find its neighbors in the whole catalogue" opens the [exact search demo](../molecular-search/) on it. That demo compares the molecule with all 3,073 molecules of the catalogue, without the reference/query split and without any map.
 
-All views share the same color scales (molecular weight, clinical phase, reference or query). The U-matrix shading is specific to the SOM.
+All views share the same color scales: molecular weight, TPSA (topological polar surface area, Å²), H-bond donors, H-bond acceptors, clinical phase, reference or query. The descriptors are computed by RDKit on the standardized structure; they are shown and colored, never added to the fingerprint, and they change neither the maps nor the scores. The card of the selected molecule shows them too, with the ChEMBL IDs merged into it by the deduplication; a `#mol=` link or a search with a merged ID or name (`CHEMBL941`, imatinib) opens the entry that was kept and says so. The U-matrix shading is specific to the SOM.
 
 "Exact" means here an exhaustive comparison under the stated fingerprint and metric, within the stated catalogue. The Tanimoto similarity is the number of bits set in both fingerprints divided by the number set in either. It is not a percentage of shared structure. The members of a cell, or the most similar references, need not share a target, an activity or a pharmacological family.
 
@@ -272,13 +272,14 @@ python3 -m pytest demo/molecular-atlas
 ```
 
 A browser check, run by hand, drives the built page in Chromium with [Playwright](https://playwright.dev/). It checks:
-- the search and the selection, with the `#mol=` links;
+- the search and the selection, with the `#mol=` links, a merged ID included;
+- the descriptors on the card and their colorings;
 - the cell box: representatives and members by distance to the prototype;
 - the synchronization of the two panels and the torus borders;
 - the order of the candidates and of the most similar references;
 - a 390 px wide screen, with no console error.
 
-It also reruns `atlasSelfCheck()`, which compares the page's recall and Tanimoto scores with the Python ones. [`check_oracle.py`](check_oracle.py) then recomputes every score the check recorded with RDKit, from the standardized SMILES. The check includes two candidates outside the 10 most similar, whose scores differ, so the order of the candidates does not hold by accident.
+It also reruns `atlasSelfCheck()`, which compares the page's recall and Tanimoto scores with the Python ones. [`check_oracle.py`](check_oracle.py) then recomputes every score the check recorded with RDKit, from the standardized SMILES, and the TPSA and H-bond counts of every molecule. The check includes two candidates outside the 10 most similar, whose scores differ, so the order of the candidates does not hold by accident.
 
 ```bash
 python3 -m http.server -d _site/x 8765 &

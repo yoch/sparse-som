@@ -140,6 +140,29 @@ const readSelection = page => page.evaluate(() => {
   await d.page.evaluate(() => { location.hash = "#mol=NOT_AN_ID"; });
   await d.page.waitForTimeout(100);
   check(/not in this catalogue/.test(await d.page.textContent("#msg")), "an unknown ID is reported, the selection kept");
+  // an ID removed as a duplicate leads to the entry that was kept
+  await d.page.evaluate(() => { location.hash = "#mol=CHEMBL941"; });
+  await d.page.waitForFunction(() => M.id[selected] === "CHEMBL1642");
+  check(/CHEMBL941 has the same standardized structure and was merged into it/.test(await d.page.textContent("#msg")) &&
+    /merged into this one/.test(await d.page.textContent("#props")), "a merged ID (CHEMBL941) opens the kept entry (CHEMBL1642), and both the message and the card say so");
+  // the kept entry still selected: an unknown ID, then the merged ID again, must not leave the error message
+  await d.page.evaluate(() => { location.hash = "#mol=NOT_AN_ID"; });
+  await d.page.waitForTimeout(100);
+  await d.page.evaluate(() => { location.hash = "#mol=CHEMBL941"; });
+  await d.page.waitForTimeout(100);
+  const backAlias = await d.page.evaluate(() => ({ id: M.id[selected], msg: document.querySelector("#msg").textContent }));
+  check(backAlias.id === "CHEMBL1642" && /CHEMBL941 has the same standardized structure and was merged into it/.test(backAlias.msg) && !/not in this catalogue/.test(backAlias.msg),
+    `going back to a merged ID of the selected entry replaces the error message ("${backAlias.msg}")`);
+  // descriptors: on the card and as a coloring, with their units
+  const desc = await d.page.evaluate(() => ({ props: document.querySelector("#props").textContent, tpsa: M.tpsa[selected], hbd: M.hbd[selected], hba: M.hba[selected] }));
+  check(desc.props.includes(`TPSA ${desc.tpsa} Å²`) && desc.props.includes(`H-bond donors ${desc.hbd}`) && desc.props.includes(`acceptors ${desc.hba}`), "the card shows TPSA (Å²) and the H-bond donor and acceptor counts");
+  for (const mode of ["tpsa", "hbd", "hba"]) {
+    await d.page.selectOption("#color", mode);
+    const leg = await d.page.textContent("#legend");
+    check(/not part of the fingerprint/.test(leg) && (mode !== "tpsa" || /Å²/.test(leg)), `coloring by ${mode}: the legend names it, its range and unit, and says it is not in the fingerprint`);
+  }
+  await d.page.screenshot({ path: path.join(outDir, "color_tpsa.png") });
+  report.descriptors = await d.page.evaluate(() => ({ tpsa: M.tpsa, hbd: M.hbd, hba: M.hba }));
   check(d.errors.length === 0, "no console error with a deep link");
   await d.page.close();
 
@@ -157,6 +180,9 @@ const readSelection = page => page.evaluate(() => {
   const valid = report.ids[report.n_ref + 7];
   o = await opening("#mol=" + encodeURIComponent(valid));
   check(o.id === valid && /^Located /.test(o.msg) && o.hash === "#mol=" + encodeURIComponent(valid), "a valid ID in the address opens on it");
+  o = await opening("#mol=CHEMBL941");
+  check(o.id === "CHEMBL1642" && /CHEMBL941 has the same standardized structure and was merged into it/.test(o.msg) && o.hash === "#mol=CHEMBL1642",
+    "a merged ID in the address (CHEMBL941) opens the kept entry (CHEMBL1642), says so, and the address names the kept entry");
   o = await opening("#mol=CHEMBL_NOT_THERE");
   check(o.id === o.default_id && /CHEMBL_NOT_THERE is not in this catalogue/.test(o.msg) && /showing .* instead/.test(o.msg) && o.hash === "#mol=CHEMBL_NOT_THERE",
     "an unknown ID in the address is reported on opening; the default molecule is shown and the address keeps what was asked");

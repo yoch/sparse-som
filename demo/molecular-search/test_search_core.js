@@ -106,3 +106,17 @@ test("the merge-based tanimoto agrees with the search scores", () => {
   for (let q = 0; q < C.n; q++)
     for (const x of core.search(C, q, { k: 100 }).results) assert.equal(core.tanimoto(C, q, x.j), x.score);
 });
+
+test("a filter on the other molecule narrows the eligible set, not the scores", () => {
+  const even = j => j % 2 === 0;
+  const r = core.search(C, 0, { k: 10, keep: even });
+  assert.deepEqual(r.results.map(x => x.id), ["CHEMBL9", "CHEMBL2", "CHEMBL8"]);
+  assert.equal(r.eligible, 6);
+  assert.equal(r.afterFilters, 3);
+  const all = core.search(C, 0, { k: 10 });
+  for (const x of r.results) assert.equal(x.score, all.results.find(y => y.j === x.j).score);
+  const none = core.search(C, 0, { k: 10, keep: () => false });
+  assert.equal(none.results.length, 0);
+  assert.equal(none.afterFilters, 0);
+  assert.equal(none.best, null);
+});

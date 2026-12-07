@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from rdkit import Chem, RDLogger, __version__ as RDKIT_VERSION
-from rdkit.Chem import Descriptors, rdFingerprintGenerator
+from rdkit.Chem import Descriptors, rdFingerprintGenerator, rdMolDescriptors
 from rdkit.Chem.Draw import rdMolDraw2D
 from rdkit.Chem.MolStandardize import rdMolStandardize
 from rdkit.Chem.Scaffolds import MurckoScaffold
@@ -39,7 +39,7 @@ TRAIN_FRAC = 0.80
 
 __all__ = [
     "RDKIT_VERSION", "TSV_PATH", "FP_RADIUS", "FP_BITS", "FP_CHIRALITY", "SPLIT_SEED", "TRAIN_FRAC",
-    "sha256_file", "sha256_text", "fingerprint_generator", "load_and_standardize", "historical_split",
+    "sha256_file", "sha256_text", "fingerprint_generator", "load_and_standardize", "standardize_rows", "historical_split",
     "fingerprints_sha256", "render_mol_svg",
 ]
 
@@ -68,6 +68,21 @@ def load_and_standardize(tsv_path: Path = TSV_PATH):
     the first ChEMBL ID and is listed, with its name, in the ``merged_ids`` and
     ``merged_names`` of that record.
     """
+    with open(tsv_path, "r", encoding="utf-8") as f:
+        return standardize_rows(csv.DictReader(f, delimiter="\t"))
+
+
+def standardize_rows(rows, seen_smiles=None):
+    """The records of ``rows`` (dicts with chembl_id, pref_name, max_phase and
+    raw_smiles), standardized, filtered and deduplicated. ``seen_smiles`` maps
+    the standardized SMILES already in a catalogue to their record: a row with
+    one of these structures is merged into that record instead of added.
+    The mapping is updated with the new records.
+
+    ``duplicates_removed`` counts the rows whose structure was already there.
+    A row adds its ID to ``merged_ids`` (and its name to ``merged_names``) only
+    if that ID is not the kept record's own ID and not already listed: a
+    record never lists itself, and lists each alias once."""
     lfc = rdMolStandardize.LargestFragmentChooser()
     uncharger = rdMolStandardize.Uncharger()
     fgen = fingerprint_generator()
@@ -76,67 +91,76 @@ def load_and_standardize(tsv_path: Path = TSV_PATH):
     parse_fail = 0
     size_filtered = 0
     dup_removed = 0
-    seen_smiles = {}
+    seen_smiles = {} if seen_smiles is None else seen_smiles
     records = []
 
-    with open(tsv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f, delimiter="\t")
-        for row in reader:
-            raw_count += 1
-            cid = row["chembl_id"].strip()
-            name = row["pref_name"].strip()
-            phase = float(row["max_phase"]) if row["max_phase"] else 0.0
-            raw_smi = row["raw_smiles"].strip()
+    for row in rows:
+        raw_count += 1
+        cid = row["chembl_id"].strip()
+        name = row["pref_name"].strip()
+        phase = float(row["max_phase"]) if row["max_phase"] else 0.0
+        raw_smi = row["raw_smiles"].strip()
 
-            mol = Chem.MolFromSmiles(raw_smi)
-            if mol is None:
-                parse_fail += 1
-                continue
-            try:
-                mol = lfc.choose(mol)
-                mol = uncharger.uncharge(mol)
-                Chem.SanitizeMol(mol)
-            except Exception:
-                parse_fail += 1
-                continue
+        mol = Chem.MolFromSmiles(raw_smi)
+        if mol is None:
+            parse_fail += 1
+            continue
+        try:
+            mol = lfc.choose(mol)
+            mol = uncharger.uncharge(mol)
+            Chem.SanitizeMol(mol)
+        except Exception:
+            parse_fail += 1
+            continue
 
-            n_heavy = mol.GetNumHeavyAtoms()
-            mw = Descriptors.MolWt(mol)
-            if n_heavy < 6 or n_heavy > 80 or mw > 1000.0:
-                size_filtered += 1
-                continue
+        n_heavy = mol.GetNumHeavyAtoms()
+        mw = Descriptors.MolWt(mol)
+        if n_heavy < 6 or n_heavy > 80 or mw > 1000.0:
+            size_filtered += 1
+            continue
 
-            std_smi = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
-            if std_smi in seen_smiles:
-                dup_removed += 1
-                seen_smiles[std_smi]["merged_ids"].append(cid)
-                seen_smiles[std_smi]["merged_names"].append(name or cid)
-                continue
+        std_smi = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+        if std_smi in seen_smiles:
+            # a structure already in the catalogue: counted as a duplicate; its ID becomes an alias of the
+            # kept record only if it is neither that record's own ID nor one of its aliases already
+            dup_removed += 1
+            kept = seen_smiles[std_smi]
+            if cid != kept["chembl_id"] and cid not in kept["merged_ids"]:
+                kept["merged_ids"].append(cid)
+                kept["merged_names"].append(name or cid)
+            continue
 
-            fp = fgen.GetFingerprint(mol)
-            on_bits = list(fp.GetOnBits())
-            if not on_bits:
-                size_filtered += 1
-                continue
+        fp = fgen.GetFingerprint(mol)
+        on_bits = list(fp.GetOnBits())
+        if not on_bits:
+            size_filtered += 1
+            continue
 
-            logp = Descriptors.MolLogP(mol)
-            scaf = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
-            rec = {
-                "chembl_id": cid,
-                "name": name or cid,
-                "max_phase": phase,
-                "smiles": std_smi,
-                "source_smiles": raw_smi,
-                "mw": round(float(mw), 1),
-                "logp": round(float(logp), 2),
-                "n_bits": len(on_bits),
-                "on_bits": on_bits,
-                "scaffold": scaf,
-                "merged_ids": [],
-                "merged_names": [],
-            }
-            seen_smiles[std_smi] = rec
-            records.append(rec)
+        logp = Descriptors.MolLogP(mol)
+        # descriptors of the standardized structure; never part of the fingerprint
+        tpsa = rdMolDescriptors.CalcTPSA(mol)          # Ertl topological polar surface area, N and O only, Å²
+        hbd = rdMolDescriptors.CalcNumHBD(mol)         # RDKit's H-bond donor count
+        hba = rdMolDescriptors.CalcNumHBA(mol)         # RDKit's H-bond acceptor count
+        scaf = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
+        rec = {
+            "chembl_id": cid,
+            "name": name or cid,
+            "max_phase": phase,
+            "smiles": std_smi,
+            "source_smiles": raw_smi,
+            "mw": round(float(mw), 1),
+            "logp": round(float(logp), 2),
+            "tpsa": round(float(tpsa), 1),
+            "hbd": int(hbd),
+            "hba": int(hba),
+            "n_bits": len(on_bits),
+            "on_bits": on_bits,
+            "scaffold": scaf,
+            "merged_ids": [],
+            "merged_names": [],
+        }
+        seen_smiles[std_smi] = rec
+        records.append(rec)
 
     stats = {
         "raw_count": raw_count,

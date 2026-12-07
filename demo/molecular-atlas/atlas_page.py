@@ -147,8 +147,9 @@ def build_payload(*, meta, grid, ks, radii, mols, fingerprints, som_units, umat,
     n = len(mols["id"])
     if len(fingerprints) != n or [len(f) for f in fingerprints] != list(mols["n_bits"]):
         raise ValueError("one fingerprint per molecule, with mols.n_bits on-bits each")
-    if "proto_dist" in mols and len(mols["proto_dist"]) != n:
-        raise ValueError("one prototype distance per molecule")
+    for key in ("proto_dist", "tpsa", "hbd", "hba", "merged_ids", "merged_names"):
+        if key in mols and len(mols[key]) != n:
+            raise ValueError(f"mols.{key}: one value per molecule")
     for v in views:
         if "xy" in v and len(v["xy"]) != 2 * n:
             raise ValueError(f"view {v['key']}: {len(v['xy'])} coordinates for {n} molecules")
@@ -276,6 +277,9 @@ TEMPLATE = r"""<!DOCTYPE html>
       <label for="color">Color</label>
       <select id="color">
         <option value="mw">Molecular weight</option>
+        <option value="tpsa">TPSA (polar surface area)</option>
+        <option value="hbd">H-bond donors</option>
+        <option value="hba">H-bond acceptors</option>
         <option value="phase">Max clinical phase</option>
         <option value="set">Reference / query</option>
       </select>
@@ -430,7 +434,15 @@ window.atlasSelfCheck = function () {
 };
 
 // ---------- colors (same scales in every view) ----------
-const MW_LO = A.results.color_scales.mw[0], MW_HI = A.results.color_scales.mw[1];
+const SCALES = A.results.color_scales;
+const MW_LO = SCALES.mw[0], MW_HI = SCALES.mw[1];
+// numeric colorings: what the value is, its unit, and its fixed range (2nd–98th percentile of the catalogue)
+const NUMERIC = {
+  mw: {label: "Molecular weight", unit: " Da"},
+  tpsa: {label: "TPSA, topological polar surface area (N and O, Ertl)", unit: " Å²"},
+  hbd: {label: "H-bond donors (RDKit count)", unit: ""},
+  hba: {label: "H-bond acceptors (RDKit count)", unit: ""},
+};
 const SEQ = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
 function lerpHex(a, b, t) {
   const p = h => [1, 3, 5].map(o => parseInt(h.slice(o, o + 2), 16));
@@ -445,14 +457,14 @@ function seqColor(t) {
 const PHASE = {3: "#f47230", 4: "#257de0"};
 function molColor(i) {
   const mode = $("color").value;
-  if (mode === "mw") return seqColor((M.mw[i] - MW_LO) / (MW_HI - MW_LO));
+  if (NUMERIC[mode]) { const [lo, hi] = SCALES[mode]; return seqColor((M[mode][i] - lo) / (hi - lo)); }
   if (mode === "phase") return PHASE[M.phase[i]] || "#999999";
   return M.query[i] ? "#191919" : "#84b9f3";
 }
 function renderLegend() {
   const mode = $("color").value;
   let h = "";
-  if (mode === "mw") h += `<span>Molecular weight</span><span>${MW_LO}</span><span class="bar" style="background:linear-gradient(90deg,${SEQ.join(",")})"></span><span>${MW_HI} Da (clamped)</span>`;
+  if (NUMERIC[mode]) { const [lo, hi] = SCALES[mode], d = NUMERIC[mode]; h += `<span>${d.label}</span><span>${lo}</span><span class="bar" style="background:linear-gradient(90deg,${SEQ.join(",")})"></span><span>${hi}${d.unit} (clamped)</span><span>· computed by RDKit from the standardized structure; not part of the fingerprint</span>`; }
   else if (mode === "phase") h += `<span><span class="sw" style="background:${PHASE[3]}"></span>phase 3</span><span><span class="sw" style="background:${PHASE[4]}"></span>phase 4 (approved)</span>`;
   else h += `<span><span class="sw" style="background:#84b9f3"></span>reference</span><span><span class="ring" style="border-color:#191919"></span>held-out query</span>`;
   h += `<span>· filled dot = reference, ring = held-out query</span>`;
@@ -676,7 +688,8 @@ function renderSelection() {
   $("props").innerHTML = `
     <div><strong>${esc(M.name[i])}</strong></div>
     <div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(M.id[i])}/" target="_blank" rel="noopener">${esc(M.id[i])}</a> · ${setTag(i)}</div>
-    <div>MW ${M.mw[i]} Da · logP ${M.logp[i]} · max phase ${M.phase[i]} · ${M.n_bits[i]} fingerprint bits set</div>
+    <div>MW ${M.mw[i]} Da · logP ${M.logp[i]} · TPSA ${M.tpsa[i]} Å² · H-bond donors ${M.hbd[i]} · acceptors ${M.hba[i]} · max phase ${M.phase[i]} · ${M.n_bits[i]} fingerprint bits set</div>
+    ${M.merged_ids[i].length ? `<div class="note">Same standardized structure as ${M.merged_ids[i].map((id, t) => `${esc(M.merged_names[i][t])} (${esc(id)})`).join(", ")}: these ChEMBL entries were merged into this one when duplicates were removed.</div>` : ""}
     <div>SOM cell ${cellName(u)} · distance to its prototype ${M.proto_dist[i].toFixed(3)}</div>
     <div><a href="../molecular-search/index.html#q=${encodeURIComponent(M.id[i])}">Find its neighbors in the whole catalogue</a> (exact search, all ${N.toLocaleString("en")} molecules)</div>`;
   renderCell(i); renderSimilar(i); renderEvaluation(i);
@@ -747,26 +760,33 @@ $("curveK").addEventListener("change", renderResults);
 $("search").addEventListener("input", e => {
   const q = e.target.value.trim().toLowerCase();
   if (!q) { $("msg").textContent = ""; return; }
-  const pick = f => { const out = []; for (let i = 0; i < N; i++) if (f(M.id[i].toLowerCase()) || f(M.name[i].toLowerCase())) out.push(i); return out; };
+  const pick = f => { const out = []; for (let i = 0; i < N; i++) if (f(M.id[i].toLowerCase()) || f(M.name[i].toLowerCase())
+    || M.merged_ids[i].some((id, t) => f(id.toLowerCase()) || f(M.merged_names[i][t].toLowerCase()))) out.push(i); return out; };
   let hits = pick(t => t === q);
   if (!hits.length) hits = pick(t => t.startsWith(q));
   if (!hits.length) hits = pick(t => t.includes(q));
   if (!hits.length) { $("msg").textContent = `No molecule of this catalogue (${N.toLocaleString("en")} molecules) matches.`; return; }
   const i = hits[0];
-  selectMol(i, `Found ${M.name[i]} (${M.id[i]}), ${M.query[i] ? "held-out query" : "reference"}` + (hits.length > 1 ? ` — first of ${hits.length} matches` : ""));
+  const own = [M.id[i], M.name[i]].some(t => t.toLowerCase().includes(q));
+  const alias = own ? -1 : M.merged_ids[i].findIndex((id, t) => id.toLowerCase().includes(q) || M.merged_names[i][t].toLowerCase().includes(q));
+  const via = alias >= 0 ? ` — ${M.merged_names[i][alias]} (${M.merged_ids[i][alias]}) has the same standardized structure and was merged into it` : "";
+  selectMol(i, `Found ${M.name[i]} (${M.id[i]}), ${M.query[i] ? "held-out query" : "reference"}` + via + (hits.length > 1 ? ` — first of ${hits.length} matches` : ""));
 });
 const ID_INDEX = new Map(M.id.map((id, i) => [id, i]));
+// ChEMBL IDs removed as duplicates lead to the entry that was kept
+const MERGED_INDEX = new Map(); M.merged_ids.forEach((ids, i) => ids.forEach(id => MERGED_INDEX.set(id, i)));
 // the selection asked for by the address: "none" (no #mol=), "ok" (selected) or "unknown" (asked for, not in the catalogue)
 function fromHash() {
   const m = /^#mol=(.+)$/.exec(location.hash);
   if (!m) return "none";
   let id;
   try { id = decodeURIComponent(m[1]); } catch (e) { id = m[1]; }
-  const i = ID_INDEX.get(id);
+  let i = ID_INDEX.get(id), note = "";
+  if (i === undefined && MERGED_INDEX.has(id)) { i = MERGED_INDEX.get(id); note = ` — ${id} has the same standardized structure and was merged into it`; }
   if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return "unknown"; }
   // already selected (e.g. back from an unknown ID): refresh the message, which may still report an error
-  if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})`);
-  else $("msg").textContent = `Located ${M.name[i]} (${M.id[i]})`;
+  if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})${note}`);
+  else $("msg").textContent = `Located ${M.name[i]} (${M.id[i]})${note}`;
   return "ok";
 }
 window.addEventListener("hashchange", fromHash);

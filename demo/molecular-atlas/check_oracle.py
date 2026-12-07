@@ -14,7 +14,9 @@ and Tanimoto, and checks:
 - the most similar references are exactly RDKit's top k over all the
   references, the molecule itself excluded, ties at the k-th score included;
 - the two candidates outside the top 10 picked by the browser check have
-  different RDKit similarities, listed in decreasing order.
+  different RDKit similarities, listed in decreasing order;
+- the TPSA and H-bond donor and acceptor counts of every molecule equal
+  RDKit's rdMolDescriptors values on the re-parsed SMILES.
 """
 
 import json
@@ -22,7 +24,7 @@ import sys
 from pathlib import Path
 
 from rdkit import Chem, DataStructs
-from rdkit.Chem import rdFingerprintGenerator
+from rdkit.Chem import rdFingerprintGenerator, rdMolDescriptors
 
 import build_atlas
 
@@ -75,6 +77,14 @@ def main(out_dir: Path) -> int:
         expect(got == want, f"{ids[q]}: the {len(got)} most similar references = RDKit's exhaustive top {k} with ties")
         expect(all(abs(round(sims[r["mol"]], 3) - r["sim"]) < 1e-9 for r in c["similar"]),
                f"{ids[q]}: displayed scores = RDKit's, rounded to 3 decimals")
+    d = rep.get("descriptors")
+    expect(d is not None, "the browser check recorded the descriptors")
+    if d:
+        mols = [Chem.MolFromSmiles(by_id[i]["smiles"]) for i in ids]
+        for name, fn in (("tpsa", lambda m: round(rdMolDescriptors.CalcTPSA(m), 1)),
+                         ("hbd", rdMolDescriptors.CalcNumHBD), ("hba", rdMolDescriptors.CalcNumHBA)):
+            diff = sum(abs(d[name][t] - fn(m)) > 1e-9 for t, m in enumerate(mols))
+            expect(diff == 0, f"{name}: the page's {len(mols)} values equal RDKit's ({diff} differ)")
     print(f"{len(bad)} oracle check(s) failed" if bad else "all oracle checks passed")
     return 1 if bad else 0
 

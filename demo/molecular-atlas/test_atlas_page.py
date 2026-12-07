@@ -57,7 +57,8 @@ def synthetic(seed=0, n_ref=60, n_qry=15, H=3, W=4):
         views.append({"key": key, "label": key, "short": key, "xy": np.concatenate([zr, zq]).ravel().tolist()})
     mols = {"id": [f"ID{i}" for i in range(n)], "name": [f"m{i}" for i in range(n)], "phase": [4] * n,
             "mw": [300.0] * n, "logp": [1.0] * n, "n_bits": [len(f) for f in fps], "query": [0] * n_ref + [1] * n_qry,
-            "proto_dist": np.round(g.uniform(1, 5, size=n), 3).tolist()}
+            "proto_dist": np.round(g.uniform(1, 5, size=n), 3).tolist(), "tpsa": [60.0] * n, "hbd": [1] * n, "hba": [3] * n,
+            "merged_ids": [[] for _ in range(n)], "merged_names": [[] for _ in range(n)]}
     nbrs = atlas_page.neighbor_lists(sims_r, KS, exclude_diagonal=True) + atlas_page.neighbor_lists(sims_q, KS)
     return atlas_page.build_payload(
         meta={}, grid={"height": H, "width": W}, ks=KS, radii=radii, mols=mols, fingerprints=fps,
@@ -144,5 +145,16 @@ def test_build_payload_rejects_fingerprints_of_another_size():
     with pytest.raises(ValueError):
         atlas_page.build_payload(meta={}, grid=p["grid"], ks=KS, radii=p["radii"], mols=p["mols"],
                                  fingerprints=fps[:-1], som_units=p["som_unit"], umat=p["umat"], views=p["views"],
+                                 nbrs=[{"idx": [], "sim": [], "lvl": [], "kl": []}] * len(p["som_unit"]),
+                                 check={}, results={})
+
+
+def test_build_payload_rejects_a_descriptor_column_of_another_length():
+    p = synthetic(1)
+    fps = atlas_page.decode_fingerprints(p["fp"], p["mols"]["n_bits"])
+    mols = dict(p["mols"], tpsa=p["mols"]["tpsa"][:-1])
+    with pytest.raises(ValueError, match="tpsa"):
+        atlas_page.build_payload(meta={}, grid=p["grid"], ks=KS, radii=p["radii"], mols=mols,
+                                 fingerprints=fps, som_units=p["som_unit"], umat=p["umat"], views=p["views"],
                                  nbrs=[{"idx": [], "sim": [], "lvl": [], "kl": []}] * len(p["som_unit"]),
                                  check={}, results={})

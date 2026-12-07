@@ -11,6 +11,9 @@
 //   (0 when both fingerprints are empty);
 // - order: decreasing score, then ChEMBL ID in increasing code-unit order;
 // - min (optional) is a filter: only scores >= min are kept;
+// - keep (optional) is a filter on the other molecule, j => true to keep it
+//   (descriptor ranges, same computed scaffold): it narrows the eligible
+//   molecules and never changes a score;
 // - the first k of that order are returned; `tiedBeyond` counts the
 //   molecules left out with a score equal to the last one returned, so the
 //   page can say that the ID order decided between them.
@@ -81,7 +84,7 @@
   }
 
   function search(cat, q, opts) {
-    const k = opts && opts.k, min = opts && opts.min != null ? opts.min : null;
+    const k = opts && opts.k, min = opts && opts.min != null ? opts.min : null, keepFn = opts && opts.keep ? opts.keep : null;
     if (!Number.isInteger(q) || q < 0 || q >= cat.n) throw new Error("the selected molecule is not in the catalogue");
     if (!Number.isInteger(k) || k < 1) throw new Error("k must be a positive integer");
     if (min !== null && !(typeof min === "number" && min >= 0 && min <= 1)) throw new Error("the minimum score must be a number from 0 to 1");
@@ -90,9 +93,11 @@
     for (let j = 0; j < cat.n; j++) { const u = nq + cat.count(j) - inter[j]; score[j] = u ? inter[j] / u : 0; }
     const t1 = now();
     const keep = [];
-    let best = -1;
+    let best = -1, filtered = 0;
     for (let j = 0; j < cat.n; j++) {
       if (j === q) continue;
+      if (keepFn && !keepFn(j)) continue;
+      filtered++;
       if (score[j] > best) best = score[j];
       if (min === null || score[j] >= min) keep.push(j);
     }
@@ -103,7 +108,7 @@
     if (top.length === k) { const last = score[top[k - 1]]; for (let t = k; t < keep.length && score[keep[t]] === last; t++) tiedBeyond++; }
     const t2 = now();
     return {
-      q, k, min, eligible: cat.n - 1, passing: keep.length, best: cat.n > 1 ? best : null, tiedBeyond,
+      q, k, min, eligible: cat.n - 1, afterFilters: filtered, passing: keep.length, best: filtered ? best : null, tiedBeyond,
       results: top.map(j => ({ j, id: ids[j], score: score[j], inter: inter[j], union: nq + cat.count(j) - inter[j],
         identical: inter[j] === nq && nq === cat.count(j) })),
       ms: { scores: t1 - t0, select_sort: t2 - t1 },
