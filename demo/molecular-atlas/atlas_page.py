@@ -495,10 +495,10 @@ function renderSelection() {
   h += `</tbody></table><p class="note">SOM: the references in the cells within distance r=${r} of this molecule's cell (wrapping around the torus). PCA and UMAP: as many references as the SOM gives, the nearest in that 2D view.</p>`;
   const s = maps.som.s;
   h += `<h3>The ${k} nearest references by exact Tanimoto</h3>`;
-  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${s.tied[0].sim}) for ${s.need} place(s): any ${s.need} of them complete the ${k} nearest, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
+  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${s.tied[0].sim}) for ${s.need} place${s.need > 1 ? "s" : ""}: any ${s.need} of them complete${s.need > 1 ? "" : "s"} the ${k} nearest, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
   h += `<div class="scroll"><table><thead><tr><th class="l">Structure</th><th class="l">Molecule</th><th>Tanimoto</th>${keys.map(key => `<th>${esc(VK[key].short)}</th>`).join("")}</tr></thead><tbody>`;
   const SYM = {found: "✓ found", missed: "✗ missed", spare: "– tied, not needed"};
-  const label = (key, st) => st === "short" ? `✗ tied: ${maps[key].short} place(s) of ${s.need} short` : SYM[st];
+  const label = (key, st) => st === "short" ? `✗ tied, ${maps[key].short} place${maps[key].short > 1 ? "s" : ""} unfilled` : SYM[st];
   for (const n of s.above.concat(s.tied)) {
     h += `<tr><td class="l">${img(n.j, "thumb")}</td><td class="name"><a href="#" onclick="selectMol(${n.j});return false">${esc(M.name[n.j])}</a><br><small>${esc(M.id[n.j])}${s.tied.includes(n) ? " · tied" : ""}</small></td><td>${n.sim.toFixed(3)}</td>` +
       keys.map(key => { const st = maps[key].m.get(n.j); return `<td><span class="st ${st === "short" ? "missed" : st}">${label(key, st)}</span></td>`; }).join("") + `</tr>`;
