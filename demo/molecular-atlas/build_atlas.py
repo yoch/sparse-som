@@ -748,6 +748,7 @@ def main():
         rss = f"{peak_rss_mb:.1f} MiB" if peak_rss_mb is not None else "n/a"
         print(f"  trained in {train_s:.3f}s (wall {wall_s:.3f}s, sparse-bsom peak RSS {rss})", flush=True)
         soms.append({"seed": seed, "cb": cb, "ref_units": ref_bmus, "qry_units": qry_bmus, "ref_dsts": ref_dsts,
+                     "qry_dsts": qry_dsts,
                      "train_s": train_s, "wall_s": wall_s, "peak_rss_mb": peak_rss_mb,
                      "ref_qe": ref_qe, "ref_te": ref_te, "qry_qe": qry_qe, "qry_te": qry_te,
                      "occupied": int(len(np.unique(ref_bmus)))})
@@ -848,7 +849,9 @@ def main():
     # ---- page data ----
     print("Rendering RDKit 2D SVGs and the page...", flush=True)
     order = np.concatenate([ref_idx, qry_idx])
-    mols = {"id": [], "name": [], "phase": [], "mw": [], "logp": [], "n_bits": [], "query": []}
+    mols = {"id": [], "name": [], "phase": [], "mw": [], "logp": [], "n_bits": [], "query": [],
+            # Euclidean distance of each fingerprint to the prototype of its cell (reference map)
+            "proto_dist": [round(float(d), 3) for d in np.concatenate([som0["ref_dsts"], som0["qry_dsts"]])]}
     for pos, ridx in enumerate(order):
         rec = records[int(ridx)]
         mols["id"].append(rec["chembl_id"])
@@ -918,7 +921,9 @@ def main():
             "label": f"UMAP-2D n_neighbors={nn} ({len(cs)} seeds)",
             "build": fmt_spread([c["fit_s"] for c in cs]) + " (fit)",
             "queries": fmt_spread([c["transform_s"] for c in cs]) + " (transform)",
-            "first_call": fmt_spread([c["warmup_s"] for c in cs]) + " per process",
+            "first_call": (fmt_spread([c["warmup_s"] for c in cs]) + f" per process: fit on {projections.WARMUP_ROWS[0]} and "
+                           f"transform of {projections.WARMUP_ROWS[1]} synthetic rows, "
+                           "including numba compilation or cache loading"),
             "rss": fmt_spread([c["peak_rss_mib"] for c in cs], "MiB", 0),
             "scope": "Python worker process; one thread (a fixed random_state makes UMAP sequential)",
         })
@@ -928,18 +933,26 @@ def main():
         f"mapped afterwards (SOM: winning unit; PCA: reference mean and axes; UMAP: <code>transform</code>) and are the only ones scored. "
         f"For each query and SOM radius r, the SOM candidates are the references in the cells within Chebyshev distance r of its "
         f"winning cell on the torus (each cell once); PCA and UMAP then get <strong>the same number of candidates for that query</strong>, "
-        f"its nearest references in their 2D view (distance ties broken by reference order). Recall@k: share of the k nearest references by "
-        f"exact Tanimoto among the candidates; references tied with the k-th share the places left by the strictly more similar ones. "
+        f"its nearest references in their 2D view (distance ties broken by reference order). Recall@k: share of the k most similar references "
+        f"(Morgan fingerprints, Tanimoto similarity, compared with all {n_ref} references) among the candidates; references tied with the k-th share the places left by the strictly more similar ones. "
         f"The SOM trains with the Euclidean distance on the fingerprints, UMAP with the Jaccard distance (1 − Tanimoto): the results "
         f"compare these complete configurations. Values: mean [min–max] over the seeds listed in the last column; the protocol "
         f"(SOM seeds {', '.join(map(str, SOM_SEEDS))}; UMAP min_dist 0.1, n_neighbors {' and '.join(map(str, UMAP_NEIGHBORS))}, "
         f"seeds {', '.join(map(str, UMAP_SEEDS))}) was fixed before the runs and every configuration is reported.")
     cost_note_html = (
-        f"Measured on {esc_html(machine)} with {args.threads} thread(s) for the native engine, BLAS and numba. "
-        "Each projection runs in a fresh Python process: its peak RSS covers the interpreter, the libraries, the fingerprints "
-        "and the method; the native SOM training RSS covers the sparse-bsom process only, which also reads its input from a file. "
-        "UMAP's first call compiles numba code (or loads it from numba's cache) and is timed apart from the fit; "
-        "the SOM and PCA need no such step. These are the costs of this build, not a tuned benchmark.")
+        f"Measured on {esc_html(machine)} with {args.threads} thread(s) for the native engine, BLAS and numba. Each column has "
+        f"its own scope. <strong>Training</strong>: fitting each view on the {n_ref} references. <strong>Projection</strong>: "
+        f"placing the {len(qry_idx)} held-out queries in one batch (SOM: winning cell; PCA: the fitted axes; UMAP: "
+        "<code>transform</code>). Generating the candidates, computing the Tanimoto similarities and selecting the k most similar "
+        "belong to the evaluation and are not timed here. <strong>This page</strong> reads coordinates, cells and similarity lists "
+        "computed when it was built: selecting a molecule projects nothing; the page only recomputes that molecule's candidates "
+        f"and their Tanimoto scores. <strong>Warm-up</strong>: before its timed fit, each UMAP process fits {projections.WARMUP_ROWS[0]} and transforms "
+        f"{projections.WARMUP_ROWS[1]} synthetic rows; this covers numba compilation (or loading it from numba's cache) and also that algorithmic work. "
+        "The SOM and PCA have no such step. <strong>Peak RSS</strong>: the SOM training figure is the native sparse-bsom process "
+        "alone, which reads its input from a file; every other figure is a whole Python process (interpreter, libraries, "
+        "fingerprints and method). The SOM learns with the Euclidean distance on the fingerprints, UMAP with the Jaccard distance, "
+        "whose complement is the Tanimoto similarity used for scoring: these costs and results describe these complete "
+        "configurations, not a general ranking of the methods.")
     controls = [
         ("SOM: winning cell alone", "bsom_winning_cell"),
         ("SOM: winning + 4 orthogonal neighbors", "bsom_win_plus_4nbr"),
@@ -1078,15 +1091,25 @@ def main():
         "color_scales": {"mw": mw_scale},
     }
     page_meta = {
-        "subtitle": (f"{n_ref} reference and {len(qry_idx)} held-out {chembl_meta['chembl_db_version']} small molecules "
-                     f"(max phase ≥ 3, 2048-bit Morgan radius-2 fingerprints), shown by a {GRID_H}×{GRID_W} toroidal sparse-som "
-                     "BSom, a PCA-2D and a UMAP-2D projection fit on the references only. Pick a view for each panel; a molecule "
-                     "selected in one is shown in both, with its true Tanimoto neighbors and the candidates of each view."),
+        "catalogue": (f"{len(order):,} small molecules from {chembl_meta['chembl_db_version']} that reached clinical phase 3 or "
+                      "later, after standardization and deduplication — a small clinical subset, not all of ChEMBL. The benchmark "
+                      f"splits them into {n_ref:,} reference molecules and {len(qry_idx):,} held-out queries."),
+        "fingerprint": (f"Morgan fingerprint, radius {FP_RADIUS}, {FP_BITS} bits, binary; stereochemistry (chirality) not encoded, "
+                        "so two stereoisomers can have identical fingerprints"),
+        "metric": ("Tanimoto similarity of the fingerprints: bits set in both / bits set in either, from 0 to 1. It is not a "
+                   "percentage of shared structure."),
+        "som": (f"{GRID_H}×{GRID_W} toroidal sparse-som BSom, trained with the Euclidean distance on the {n_ref:,} reference "
+                "fingerprints; each cell's prototype is a learned vector of numbers, not a molecule"),
+        "projections": (f"PCA-2D and UMAP-2D (Jaccard distance, n_neighbors {' or '.join(map(str, UMAP_NEIGHBORS))}) fit on the "
+                        f"{n_ref:,} references; the held-out queries are placed afterwards. All coordinates are computed when the "
+                        "page is built: selecting a molecule projects nothing."),
+        "fp_bits": FP_BITS,
         "default_radius": DEFAULT_RADIUS, "default_views": ["som", f"umap{UMAP_NEIGHBORS[0]}"],
         "default_molecule": DEFAULT_MOLECULE,
     }
     payload = atlas_page.build_payload(
         meta=page_meta, grid={"height": GRID_H, "width": GRID_W}, ks=KS, radii=RADII, mols=mols,
+        fingerprints=[records[int(i)]["on_bits"] for i in order],
         som_units=np.concatenate([som0["ref_units"], som0["qry_units"]]), umat=umat.ravel(),
         views=views, nbrs=nbrs, check=check, results=payload_results)
     bad = atlas_page.verify_payload(payload)

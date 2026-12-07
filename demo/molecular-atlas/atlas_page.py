@@ -1,16 +1,20 @@
 """Data and HTML of the comparative atlas page (SOM, PCA-2D and UMAP-2D views).
 
-The page is static: every number it shows was computed by build_atlas.py,
-except the candidates and recall of the selected molecule, which the page
-recomputes from the exported coordinates, SOM units and exact neighbor lists
-with the rules of comparison.py. ``check`` holds the hits of every held-out
-query computed in Python for the displayed views, so that the page can verify
-that it agrees (``atlasSelfCheck()`` in the browser console).
+The page is static: the coordinates, SOM cells and distances to the cell
+prototypes were computed by build_atlas.py. For the selected molecule the page
+recomputes the candidates and recall of each view, with the rules of
+comparison.py, and the Tanimoto similarity of every candidate, from the
+exported fingerprints (the on-bits of each molecule). ``check`` holds the hits
+of every held-out query computed in Python for the displayed views, so that the
+page can verify that it agrees (``atlasSelfCheck()`` in the browser console);
+the same function compares the similarities it computes with the exported
+neighbor lists.
 
 Structure drawings are separate SVG files (``mol/<ChEMBL ID>.svg``) that the
 page loads only for the molecules it shows.
 """
 
+import base64
 import json
 
 import numpy as np
@@ -42,6 +46,36 @@ def neighbor_lists(sims: np.ndarray, ks, exclude_diagonal: bool = False):
         out.append({"idx": idx.tolist(), "sim": [round(float(v), 4) for v in vals],
                     "lvl": levels.astype(int).tolist(), "kl": [lvl_of[kth[k][i]] for k in ks]})
     return out
+
+
+def encode_fingerprints(on_bits) -> str:
+    """The on-bits of every molecule, concatenated in order, as little-endian
+    uint16 encoded in base64 (the bit counts are ``mols.n_bits``)."""
+    flat = []
+    for bits in on_bits:
+        b = sorted(int(x) for x in bits)
+        if len(set(b)) != len(b) or (b and not 0 <= b[0] <= b[-1] < 65536):
+            raise ValueError("on-bits must be distinct integers in [0, 65535]")
+        flat.extend(b)
+    return base64.b64encode(np.asarray(flat, dtype="<u2").tobytes()).decode("ascii")
+
+
+def decode_fingerprints(b64: str, counts) -> list:
+    flat = np.frombuffer(base64.b64decode(b64), dtype="<u2").astype(int)
+    if len(flat) != sum(counts):
+        raise ValueError("fingerprint data and bit counts disagree")
+    out, start = [], 0
+    for n in counts:
+        out.append(flat[start:start + n].tolist())
+        start += n
+    return out
+
+
+def tanimoto_bits(a, b) -> float:
+    """Tanimoto similarity of two sets of on-bits (0 when both are empty)."""
+    a, b = set(a), set(b)
+    union = len(a | b)
+    return len(a & b) / union if union else 0.0
 
 
 def _units_members(p):
@@ -88,9 +122,15 @@ def payload_hits(p: dict, i: int, k: int, cands) -> int:
 
 def verify_payload(p: dict) -> int:
     """Number of (view, radius, k, query) whose hits recomputed from the payload
-    differ from ``check`` (computed by the build from its own arrays)."""
+    differ from ``check`` (computed by the build from its own arrays), plus the
+    number of listed neighbors whose similarity recomputed from the exported
+    fingerprints differs from the exported value."""
     members, cache, bad = _units_members(p), {}, 0
     n = len(p["mols"]["id"])
+    fps = decode_fingerprints(p["fp"], p["mols"]["n_bits"])
+    for i in range(n):
+        for j, s in zip(p["nbr"]["idx"][i], p["nbr"]["sim"][i]):
+            bad += round(tanimoto_bits(fps[i], fps[j]), 4) != s
     for key, by_r in p["check"].items():
         for r in p["radii"]:
             for ki, k in enumerate(p["ks"]):
@@ -101,9 +141,14 @@ def verify_payload(p: dict) -> int:
     return bad
 
 
-def build_payload(*, meta, grid, ks, radii, mols, som_units, umat, views, nbrs, check, results):
-    """The JSON object the page reads. ``mols`` lists the references first."""
+def build_payload(*, meta, grid, ks, radii, mols, fingerprints, som_units, umat, views, nbrs, check, results):
+    """The JSON object the page reads. ``mols`` lists the references first;
+    ``fingerprints`` holds the on-bits of each molecule, in the same order."""
     n = len(mols["id"])
+    if len(fingerprints) != n or [len(f) for f in fingerprints] != list(mols["n_bits"]):
+        raise ValueError("one fingerprint per molecule, with mols.n_bits on-bits each")
+    if "proto_dist" in mols and len(mols["proto_dist"]) != n:
+        raise ValueError("one prototype distance per molecule")
     for v in views:
         if "xy" in v and len(v["xy"]) != 2 * n:
             raise ValueError(f"view {v['key']}: {len(v['xy'])} coordinates for {n} molecules")
@@ -112,7 +157,8 @@ def build_payload(*, meta, grid, ks, radii, mols, som_units, umat, views, nbrs, 
     return {
         "meta": meta, "grid": grid, "ks": list(ks), "radii": list(radii),
         "n_ref": int(sum(1 for q in mols["query"] if not q)),
-        "mols": mols, "som_unit": [int(u) for u in som_units], "umat": [round(float(x), 4) for x in umat],
+        "mols": mols, "fp": encode_fingerprints(fingerprints),
+        "som_unit": [int(u) for u in som_units], "umat": [round(float(x), 4) for x in umat],
         "views": views,
         "nbr": {"idx": [x["idx"] for x in nbrs], "sim": [x["sim"] for x in nbrs],
                 "lvl": [x["lvl"] for x in nbrs], "kl": [x["kl"] for x in nbrs]},
@@ -144,20 +190,25 @@ TEMPLATE = r"""<!DOCTYPE html>
          background: var(--page); color: var(--ink); line-height: 1.45; font-size: 14px; }
   header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 22px; }
   header h1 { margin: 0 0 4px; font-size: 1.25rem; }
-  header p { margin: 0; color: var(--ink2); font-size: 0.88rem; max-width: 1150px; }
+  header p, header li { color: var(--ink2); font-size: 0.86rem; max-width: 1150px; }
+  header p { margin: 0 0 4px; }
+  .journeys { margin: 4px 0; padding-left: 20px; }
+  .journeys li { margin: 1px 0; }
+  .about ul { margin: 4px 0; padding-left: 20px; font-size: 0.84rem; }
   .wrap { max-width: 1440px; margin: 0 auto; padding: 14px 18px 30px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
   .toolbar label { font-size: 0.8rem; color: var(--ink2); font-weight: 600; }
   select, input[type=search] { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
     font-size: 0.85rem; background: #fff; color: var(--ink); }
-  input[type=search] { min-width: 240px; }
+  input[type=search] { min-width: 280px; max-width: 100%; }
   .msg { font-size: 0.8rem; color: var(--ink2); min-height: 1.1em; }
   .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 980px) { .panels { grid-template-columns: 1fr; } }
   .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
   .panel-head .info { font-size: 0.78rem; color: var(--ink2); text-align: right; }
   canvas.view { width: 100%; height: 420px; display: block; cursor: crosshair; border-radius: 6px; background: #fff; }
+  @media (max-width: 600px) { canvas.view { height: 300px; } input[type=search] { min-width: 0; width: 100%; } }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 0.78rem; color: var(--ink2); margin-top: 8px; }
   .legend .bar { width: 140px; height: 9px; border-radius: 4px; display: inline-block; vertical-align: middle; margin: 0 4px; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 3px; }
@@ -166,6 +217,8 @@ TEMPLATE = r"""<!DOCTYPE html>
          padding: 4px 7px; border-radius: 5px; display: none; z-index: 10; max-width: 320px; }
   .detail { margin-top: 14px; display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
   @media (max-width: 980px) { .detail { grid-template-columns: 1fr; } }
+  .box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 14px; background: #fff; }
+  .detail .box { margin-top: 0; }
   .structure { border: 1px solid var(--border); border-radius: 8px; min-height: 160px; display: flex;
                align-items: center; justify-content: center; background: #fcfcfc; }
   .structure img { max-width: 100%; }
@@ -176,10 +229,15 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tag.qry { background: #191919; color: #fff; }
   h2 { font-size: 1.05rem; margin: 0 0 6px; }
   h3 { font-size: 0.92rem; margin: 14px 0 6px; }
+  .reps { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+  .rep { border: 1px solid var(--border); border-radius: 8px; padding: 6px; font-size: 0.8rem; }
+  .rep.sel { border-color: #191919; border-width: 2px; }
+  .rep img { width: 100%; height: 110px; }
   table { border-collapse: collapse; width: 100%; font-size: 0.82rem; }
   th, td { padding: 5px 8px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
   th:first-child, td:first-child, td.l, th.l { text-align: left; }
   th { background: #f3f3f3; font-weight: 600; }
+  tr.sel td { background: #f1f1f1; font-weight: 600; }
   td.wrap { white-space: normal; min-width: 220px; text-align: left; }
   td.name { max-width: 230px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .thumb { width: 84px; height: 60px; }
@@ -189,9 +247,9 @@ TEMPLATE = r"""<!DOCTYPE html>
   .pill { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 3px 8px;
           font-size: 0.76rem; cursor: pointer; }
   .pill.q { border-color: #191919; }
-  .pill.sel { background: #191919; color: #fff; }
   .note { font-size: 0.8rem; color: var(--ink2); margin: 6px 0; }
   details summary { cursor: pointer; font-size: 0.82rem; font-weight: 600; margin: 4px 0; }
+  details.box > summary { font-size: 1.0rem; }
   .results { margin-top: 16px; }
   .scroll { overflow-x: auto; }
   svg.chart text { font-size: 11px; fill: #666666; }
@@ -202,12 +260,19 @@ TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <header>
   <h1>Molecular fingerprint atlas — SOM, PCA and UMAP views of the same molecules</h1>
-  <p id="subtitle"></p>
+  <p id="catalogue"></p>
+  <ol class="journeys">
+    <li><strong>Locate a molecule on the map</strong>: search a name or ChEMBL ID, or click a dot; it is shown in both views.</li>
+    <li><strong>Explore this cell</strong>: the SOM cell of the selected molecule, its representatives and all its members.</li>
+    <li><strong>Most similar references by Morgan/Tanimoto</strong>: an exhaustive comparison of fingerprints with the reference molecules.</li>
+    <li><strong>Compare representations</strong>: which of these references each view places near the molecule, and the benchmark on the held-out queries.</li>
+  </ol>
+  <details class="about"><summary>Data, fingerprint and score</summary><ul id="about"></ul></details>
 </header>
 <div class="wrap">
   <div class="card">
     <div class="toolbar">
-      <input id="search" type="search" placeholder="Search a drug name or ChEMBL ID (references and queries)…" aria-label="Search">
+      <input id="search" type="search" placeholder="Locate a molecule: drug name or ChEMBL ID" aria-label="Locate a molecule by name or ChEMBL ID">
       <label for="color">Color</label>
       <select id="color">
         <option value="mw">Molecular weight</option>
@@ -216,7 +281,7 @@ TEMPLATE = r"""<!DOCTYPE html>
       </select>
       <label for="radius">SOM radius r</label>
       <select id="radius"></select>
-      <label for="kSel">Neighbors k</label>
+      <label for="kSel">Most similar k</label>
       <select id="kSel"></select>
       <label for="somShade">SOM cells</label>
       <select id="somShade">
@@ -224,7 +289,7 @@ TEMPLATE = r"""<!DOCTYPE html>
         <option value="umat">U-matrix</option>
       </select>
     </div>
-    <div class="msg" id="msg"></div>
+    <div class="msg" id="msg" role="status"></div>
     <div class="panels">
       <div><div class="panel-head"><select id="view0" aria-label="Left view"></select><span class="info" id="info0"></span></div>
         <canvas class="view" id="cv0"></canvas></div>
@@ -233,15 +298,27 @@ TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="legend" id="legend"></div>
     <div class="detail">
-      <div>
+      <section class="box" id="selBox">
+        <h2>Selected molecule</h2>
         <div class="structure" id="structure"></div>
         <div class="props" id="props"></div>
-      </div>
-      <div id="sel"></div>
+      </section>
+      <section class="box" id="cellBox">
+        <h2 id="cellTitle">Explore this cell</h2>
+        <div id="cell"></div>
+      </section>
     </div>
+    <section class="box" id="simBox">
+      <h2>Most similar references by Morgan/Tanimoto</h2>
+      <div id="similar"></div>
+    </section>
+    <details class="box" id="evalBox">
+      <summary>Compare representations for this molecule (evaluation)</summary>
+      <div id="evaluation"></div>
+    </details>
   </div>
-  <div class="card results">
-    <h2>Budget-matched retrieval on the held-out queries</h2>
+  <div class="card results" id="benchmark">
+    <h2>Compare representations: budget-matched retrieval on the held-out queries</h2>
     <p class="note" id="protocol"></p>
     <div class="toolbar"><label for="curveK">Curve</label><select id="curveK"></select></div>
     <div id="curve"></div>
@@ -262,6 +339,27 @@ const VIEWS = A.views, VK = Object.fromEntries(VIEWS.map(v => [v.key, v]));
 const ESC = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"};
 const esc = s => String(s).replace(/[&<>"']/g, c => ESC[c]);
 const $ = id => document.getElementById(id);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- fingerprints (sorted on-bits) and exact Tanimoto ----------
+const FP_OFF = new Int32Array(N + 1);
+for (let i = 0; i < N; i++) FP_OFF[i + 1] = FP_OFF[i] + M.n_bits[i];
+const FP = (() => {
+  const bin = atob(A.fp), dv = new DataView(new ArrayBuffer(bin.length)), out = new Uint16Array(bin.length >> 1);
+  for (let t = 0; t < bin.length; t++) dv.setUint8(t, bin.charCodeAt(t));
+  for (let t = 0; t < out.length; t++) out[t] = dv.getUint16(2 * t, true);
+  if (out.length !== FP_OFF[N]) throw new Error("fingerprint data and bit counts disagree");
+  return out;
+})();
+function tanimoto(i, j) {
+  let a = FP_OFF[i], b = FP_OFF[j], inter = 0;
+  const ae = FP_OFF[i + 1], be = FP_OFF[j + 1];
+  while (a < ae && b < be) { const x = FP[a], y = FP[b]; if (x === y) { inter++; a++; b++; } else if (x < y) a++; else b++; }
+  const union = M.n_bits[i] + M.n_bits[j] - inter;
+  return union ? inter / union : 0;
+}
+// the given molecules by decreasing similarity to i (unrounded), ties in catalogue order
+const byTanimoto = (i, js) => js.map(j => ({j, s: tanimoto(i, j)})).sort((p, q) => q.s - p.s || p.j - q.j);
 
 // ---------- candidates and recall (the rules of comparison.py) ----------
 const refsByUnit = Array.from({length: H * W}, () => []);
@@ -274,6 +372,11 @@ function torusCells(u, r) {
   const out = [];
   for (const ny of rows) for (const nx of cols) out.push(ny * W + nx);
   return out.sort((a, b) => a - b);
+}
+// Chebyshev distance between two cells on the torus
+function cellRing(u, v) {
+  const dy = Math.abs(Math.floor(u / W) - Math.floor(v / W)), dx = Math.abs(u % W - v % W);
+  return Math.max(Math.min(dy, H - dy), Math.min(dx, W - dx));
 }
 function somCands(i, r) {
   const out = [];
@@ -295,13 +398,14 @@ function candidates(key, i, r) {
   const som = somCands(i, r);
   return key === "som" ? som : rank2d(key, i).slice(0, som.length);
 }
-// true neighbors of molecule i at k: A = strictly above the k-th similarity, B = tied with it
+// the k most similar references of molecule i (exported, exhaustive over the references):
+// above = strictly more similar than the k-th similarity, tied = equal to it
 function truth(i, k) {
   const ki = A.ks.indexOf(k), kl = A.nbr.kl[i][ki], idx = A.nbr.idx[i], lvl = A.nbr.lvl[i], sim = A.nbr.sim[i];
   const above = [], tied = [];
   for (let t = 0; t < idx.length; t++) {
-    if (lvl[t] < kl) above.push({j: idx[t], sim: sim[t]});
-    else if (lvl[t] === kl) tied.push({j: idx[t], sim: sim[t]});
+    if (lvl[t] < kl) above.push({j: idx[t], sim: sim[t], lvl: lvl[t]});
+    else if (lvl[t] === kl) tied.push({j: idx[t], sim: sim[t], lvl: lvl[t]});
   }
   return {above, tied};
 }
@@ -310,8 +414,9 @@ function score(i, k, candSet) {
   const a = above.filter(n => candSet.has(n.j)).length, b = tied.filter(n => candSet.has(n.j)).length;
   return {hits: a + Math.min(b, need), above, tied, need, foundTied: b};
 }
+window.atlasCandidateOrder = (key, i, r) => byTanimoto(i, candidates(key, i, r));
 window.atlasSelfCheck = function () {
-  let compared = 0, mismatches = 0;
+  let compared = 0, mismatches = 0, simCompared = 0, simMismatches = 0;
   for (const key of Object.keys(A.check)) for (const r of A.radii) A.ks.forEach((k, ki) => {
     const ref = A.check[key][String(r)][ki];
     for (let q = 0; q < N - NR; q++) {
@@ -319,7 +424,9 @@ window.atlasSelfCheck = function () {
       compared++; if (got !== ref[q]) mismatches++;
     }
   });
-  return {compared, mismatches};
+  // the similarities computed here from the fingerprints agree with the exported (rounded) lists
+  for (let i = 0; i < N; i++) A.nbr.idx[i].forEach((j, t) => { simCompared++; if (Math.abs(tanimoto(i, j) - A.nbr.sim[i][t]) > 5.0001e-5) simMismatches++; });
+  return {compared, mismatches, simCompared, simMismatches};
 };
 
 // ---------- colors (same scales in every view) ----------
@@ -350,10 +457,11 @@ function renderLegend() {
   else h += `<span><span class="sw" style="background:#84b9f3"></span>reference</span><span><span class="ring" style="border-color:#191919"></span>held-out query</span>`;
   h += `<span>· filled dot = reference, ring = held-out query</span>`;
   h += `<span>· selected: <span class="ring" style="border-color:#191919;border-width:3px"></span></span>`;
-  h += `<span><span class="ring" style="border-color:var(--good)"></span>true neighbor found</span>`;
-  h += `<span><span class="ring" style="border-color:var(--bad)"></span>missed</span>`;
+  h += `<span>· the k most similar references: <span class="ring" style="border-color:var(--good)"></span>among this view's candidates</span>`;
+  h += `<span><span class="ring" style="border-color:var(--bad)"></span>not among them</span>`;
   h += `<span><span class="ring" style="border-color:var(--tie)"></span>tied, not needed</span>`;
-  h += `<span>· candidates: <span class="ring" style="border-color:var(--cand)"></span>SOM cells / 2D budget circle</span>`;
+  h += `<span>· candidates: <span class="ring" style="border-color:var(--cand)"></span>SOM cells within r / 2D budget circle</span>`;
+  h += `<span>· inside a SOM cell, dots are laid out in catalogue order: their place in the cell means nothing</span>`;
   $("legend").innerHTML = h;
 }
 
@@ -363,7 +471,7 @@ const panels = [0, 1].map(p => ({p, cv: $("cv" + p), sel: $("view" + p), geom: n
 const R = () => +$("radius").value, K = () => +$("kSel").value;
 
 function statusMap(i, key) {
-  // status of every true neighbor of i for the candidates of view key
+  // status of each of the k most similar references of i for the candidates of view key
   if (i < 0) return null;
   const set = new Set(candidates(key, i, R())), s = score(i, K(), set), m = new Map();
   for (const n of s.above) m.set(n.j, set.has(n.j) ? "found" : "missed");
@@ -424,8 +532,7 @@ function drawSom(P) {
     ctx.strokeStyle = "#191919"; ctx.lineWidth = 2.5; ctx.strokeRect(ox + x * cs, oy + y * cs, cs, cs);
     ring(ctx, pos[2 * selected], pos[2 * selected + 1], 6, "#191919", 3);
   }
-  const nc = candCells ? st.set.size : null;
-  $("info" + P.p).textContent = selected >= 0 ? `cell (${Math.floor(A.som_unit[selected] / W)}, ${A.som_unit[selected] % W}) · r=${R()}: ${candCells.size} cells, ${nc} candidates` : `${H}×${W} toroidal grid`;
+  $("info" + P.p).textContent = selected >= 0 ? `cell ${cellName(A.som_unit[selected])} · r=${R()}: ${candCells.size} cells, ${st.set.size} candidates` : `${H}×${W} toroidal grid`;
 }
 function drawScatter(P, key) {
   const {ctx, w, h} = setupCanvas(P.cv), xy = VK[key].xy, pad = 12;
@@ -463,58 +570,114 @@ function nearestAt(P, mx, my) {
   return best;
 }
 
-// ---------- selection panel ----------
+// ---------- selection ----------
 const fmtR = (h, k) => (100 * h / k).toFixed(0) + "%";
+const cellName = u => `(${Math.floor(u / W)}, ${u % W})`;
 function img(i, cls) { return `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(M.name[i])}" src="mol/${encodeURIComponent(M.id[i])}.svg">`; }
+function molLink(j) { return `<a href="#mol=${encodeURIComponent(M.id[j])}" data-mol="${j}">${esc(M.name[j])}</a>`; }
+function setTag(j) { return `<span class="tag ${M.query[j] ? "qry" : "ref"}">${M.query[j] ? "held-out query" : "reference"}</span>`; }
 function selectMol(i, why) {
   selected = i;
-  if (why) $("msg").textContent = why;
+  if (why !== undefined) $("msg").textContent = why;
+  if (i >= 0 && decodeURIComponent(location.hash.slice(5)) !== M.id[i]) history.replaceState(null, "", "#mol=" + encodeURIComponent(M.id[i]));
   drawAll(); renderSelection();
 }
 window.selectMol = selectMol;
-function renderSelection() {
-  const i = selected;
-  if (i < 0) { $("sel").innerHTML = '<p class="note">Select a molecule in either view, or search one.</p>'; $("structure").innerHTML = ""; $("props").innerHTML = ""; return; }
-  const isQ = !!M.query[i], u = A.som_unit[i], k = K(), r = R();
-  $("structure").innerHTML = img(i);
-  $("props").innerHTML = `
-    <div><strong>${esc(M.name[i])}</strong></div>
-    <div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(M.id[i])}/" target="_blank" rel="noopener">${esc(M.id[i])}</a>
-      · <span class="tag ${isQ ? "qry" : "ref"}">${isQ ? "held-out query" : "reference"}</span></div>
-    <div>MW ${M.mw[i]} · logP ${M.logp[i]} · max phase ${M.phase[i]} · ${M.n_bits[i]} bits on</div>
-    <div>SOM cell (${Math.floor(u / W)}, ${u % W}), ${refsByUnit[u].length} references${isQ ? "" : " including this one"}</div>`;
-  const keys = VIEWS.map(v => v.key), maps = Object.fromEntries(keys.map(key => [key, statusMap(i, key)]));
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-mol]");
+  if (!a) return;
+  e.preventDefault();
+  const j = +a.dataset.mol;
+  selectMol(j, `Selected ${M.name[j]} (${M.id[j]})`);
+});
+
+function renderCell(i) {
+  const u = A.som_unit[i], members = allByUnit[u].slice().sort((a, b) => M.proto_dist[a] - M.proto_dist[b] || a - b);
+  const nRef = refsByUnit[u].length, nQry = members.length - nRef, reps = members.filter(j => !M.query[j]).slice(0, 3);
+  $("cellTitle").textContent = `Explore this cell: SOM cell ${cellName(u)}`;
+  let h = `<p class="note">This cell of the ${H}×${W} map holds ${plural(nRef, "reference", "references")} and ${plural(nQry, "held-out query", "held-out queries")}. ` +
+    `Each cell has a <strong>prototype</strong>: a vector of ${A.meta.fp_bits} numbers learned from the reference fingerprints during training, not necessarily a real molecule. ` +
+    `A molecule goes to the cell whose prototype is nearest, by the Euclidean distance between the prototype and its fingerprint read as ${A.meta.fp_bits} zeros and ones: <strong>lower distance = closer to the prototype</strong>. ` +
+    `Molecules of one cell are near the same prototype; they need not share a scaffold, a target or an activity.</p>`;
+  h += `<h3>Cell representatives</h3>`;
+  if (reps.length) {
+    h += `<p class="note">The ${reps.length === 1 ? "reference" : reps.length + " references"} nearest to the prototype.</p><div class="reps">` +
+      reps.map(j => `<div class="rep${j === i ? " sel" : ""}">${img(j)}<div>${molLink(j)}</div><div><small>${esc(M.id[j])}</small></div>` +
+        `<div>distance to the prototype <strong>${M.proto_dist[j].toFixed(3)}</strong></div></div>`).join("") + `</div>`;
+  } else h += `<p class="note">No reference molecule fell in this cell, so it has no representative; its prototype comes from the neighboring cells.</p>`;
+  h += `<details id="members"><summary>All ${plural(members.length, "molecule", "molecules")} of this cell, by distance to the prototype</summary><div class="scroll"><table>` +
+    `<thead><tr><th class="l">Molecule</th><th class="l">ChEMBL ID</th><th class="l">Set</th><th>Distance to the prototype</th></tr></thead><tbody>` +
+    members.map(j => `<tr${j === i ? ' class="sel"' : ""}><td class="name">${molLink(j)}</td><td class="l">${esc(M.id[j])}</td><td class="l">${setTag(j)}</td><td>${M.proto_dist[j].toFixed(3)}</td></tr>`).join("") +
+    `</tbody></table></div></details>`;
+  h += `<p class="note">On the map, the dots inside a cell are laid out in catalogue order: their place within the cell carries no extra proximity.</p>`;
+  const open = $("members") && $("members").open;
+  $("cell").innerHTML = h;
+  if (open) $("members").open = true;
+}
+
+function renderSimilar(i) {
+  const k = K(), u = A.som_unit[i], s = truth(i, k), list = s.above.concat(s.tied);
+  let h = `<p class="note"><strong>Exact under the stated definition</strong>: the build compared this molecule's fingerprint with each of the ${NR.toLocaleString("en")} reference molecules` +
+    `${M.query[i] ? "" : ", itself excluded"}; the ${(N - NR).toLocaleString("en")} held-out queries are not searched here. ` +
+    `Fingerprint: ${esc(A.meta.fingerprint)}. Score: ${esc(A.meta.metric)}</p>`;
+  if (list.length > k) h += `<p class="note">Boundary of the top ${k}: every reference tied with the ${k}-th score (${s.tied[0].sim.toFixed(3)}) is listed, so ${list.length} molecules are shown.</p>`;
+  h += `<div class="scroll"><table><thead><tr><th class="l">Rank</th><th class="l">Structure</th><th class="l">Molecule</th><th>Tanimoto</th><th class="l">SOM cell</th></tr></thead><tbody>`;
+  for (const n of list) {
+    const rank = 1 + list.filter(x => x.lvl < n.lvl).length, v = A.som_unit[n.j], d = cellRing(u, v);
+    h += `<tr><td class="l">${rank}</td><td class="l">${img(n.j, "thumb")}</td><td class="name">${molLink(n.j)}<br><small>${esc(M.id[n.j])}</small></td>` +
+      `<td>${n.sim.toFixed(3)}</td><td class="l">${d === 0 ? "same cell" : `${cellName(v)}, ${plural(d, "cell", "cells")} away`}</td></tr>`;
+  }
+  h += `</tbody></table></div><p class="note">Scores are rounded to 3 decimals for display; ranks and ties use the exact values. "Cells away" is the distance on the torus: r must reach it for the SOM to offer this reference as a candidate.</p>`;
+  $("similar").innerHTML = h;
+}
+
+function renderEvaluation(i) {
+  const isQ = !!M.query[i], k = K(), r = R(), keys = VIEWS.map(v => v.key);
+  const maps = Object.fromEntries(keys.map(key => [key, statusMap(i, key)]));
   let h = isQ
-    ? `<p class="note">Held-out query: never seen by the SOM, PCA or UMAP fits. Its scores below enter the evaluation.</p>`
-    : `<p class="note"><strong>Descriptive inspection</strong>: this reference was used to fit every view. It is left out of its own neighbors and candidates; the evaluation uses the held-out queries only.</p>`;
+    ? `<p class="note">Held-out query: never seen by the SOM, PCA or UMAP fits. Its scores below enter the benchmark.</p>`
+    : `<p class="note"><strong>Descriptive inspection</strong>: this reference was used to fit every view. It is left out of its own candidates; the benchmark uses the held-out queries only.</p>`;
   h += `<table><thead><tr><th class="l">View</th><th>Candidates</th>${A.ks.map(kk => `<th>Recall@${kk}</th>`).join("")}</tr></thead><tbody>`;
   for (const key of keys) {
     const set = maps[key].set;
     h += `<tr><td>${esc(VK[key].label)}</td><td>${set.size}</td>${A.ks.map(kk => `<td>${fmtR(score(i, kk, set).hits, kk)}</td>`).join("")}</tr>`;
   }
-  h += `</tbody></table><p class="note">SOM: the references in the cells within distance r=${r} of this molecule's cell (wrapping around the torus). PCA and UMAP: as many references as the SOM gives, the nearest in that 2D view.</p>`;
+  h += `</tbody></table><p class="note">SOM candidates: the references in the cells within distance r=${r} of this molecule's cell (wrapping around the torus). PCA and UMAP: as many references as the SOM gives, the nearest in that 2D view. Recall@k: share of the k most similar references (Tanimoto) found among the candidates.</p>`;
   const s = maps.som.s;
-  h += `<h3>The ${k} nearest references by exact Tanimoto</h3>`;
-  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${s.tied[0].sim}) for ${s.need} place${s.need > 1 ? "s" : ""}: any ${s.need} of them complete${s.need > 1 ? "" : "s"} the ${k} nearest, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
-  h += `<div class="scroll"><table><thead><tr><th class="l">Structure</th><th class="l">Molecule</th><th>Tanimoto</th>${keys.map(key => `<th>${esc(VK[key].short)}</th>`).join("")}</tr></thead><tbody>`;
+  h += `<h3>The ${k} most similar references: among each view's candidates?</h3>`;
+  if (s.tied.length > s.need) h += `<p class="note">${s.tied.length} references are tied with the ${k}-th similarity (${s.tied[0].sim.toFixed(3)}) for ${plural(s.need, "place", "places")}: any ${s.need} of them complete${s.need > 1 ? "" : "s"} the ${k} most similar, so an unchosen tied molecule is not a miss while enough of them are found.</p>`;
+  h += `<div class="scroll"><table><thead><tr><th class="l">Molecule</th><th>Tanimoto</th>${keys.map(key => `<th>${esc(VK[key].short)}</th>`).join("")}</tr></thead><tbody>`;
   const SYM = {found: "✓ found", missed: "✗ missed", spare: "– tied, not needed"};
-  const label = (key, st) => st === "short" ? `✗ tied, ${maps[key].short} place${maps[key].short > 1 ? "s" : ""} unfilled` : SYM[st];
+  const label = (key, st) => st === "short" ? `✗ tied, ${plural(maps[key].short, "place", "places")} unfilled` : SYM[st];
   for (const n of s.above.concat(s.tied)) {
-    h += `<tr><td class="l">${img(n.j, "thumb")}</td><td class="name"><a href="#" onclick="selectMol(${n.j});return false">${esc(M.name[n.j])}</a><br><small>${esc(M.id[n.j])}${s.tied.includes(n) ? " · tied" : ""}</small></td><td>${n.sim.toFixed(3)}</td>` +
+    h += `<tr><td class="name">${molLink(n.j)}<br><small>${esc(M.id[n.j])}${s.tied.includes(n) ? " · tied" : ""}</small></td><td>${n.sim.toFixed(3)}</td>` +
       keys.map(key => { const st = maps[key].m.get(n.j); return `<td><span class="st ${st === "short" ? "missed" : st}">${label(key, st)}</span></td>`; }).join("") + `</tr>`;
   }
   h += `</tbody></table></div>`;
-  h += `<h3>Candidates of each view (most similar first)</h3>`;
+  h += `<h3>Candidates of each view, by decreasing Tanimoto similarity to this molecule</h3>` +
+    `<p class="note">Every candidate's score is computed in this page from the exported fingerprints; equal scores keep catalogue order.</p>`;
   for (const key of keys) {
-    const c = [...maps[key].set], simOf = new Map(A.nbr.idx[i].map((j, t) => [j, A.nbr.sim[i][t]]));
-    c.sort((a, b) => (simOf.get(b) ?? -1) - (simOf.get(a) ?? -1) || a - b);
-    h += `<details><summary>${esc(VK[key].label)} — ${c.length} candidates, ${maps[key].s.hits} of ${k} true neighbors</summary><div class="pills">` +
-      c.slice(0, 60).map(j => `<span class="pill${M.query[j] ? " q" : ""}" onclick="selectMol(${j})">${esc(M.name[j])}${simOf.has(j) ? ` · <strong>${simOf.get(j).toFixed(2)}</strong>` : ""}</span>`).join("") +
-      (c.length > 60 ? `<span class="note">… and ${c.length - 60} more (only true neighbors show their similarity)</span>` : "") + `</div></details>`;
+    const c = byTanimoto(i, [...maps[key].set]), shown = 60;
+    h += `<details data-view="${esc(key)}"><summary>${esc(VK[key].label)}: ${c.length} candidates, ${maps[key].s.hits} of the ${k} most similar</summary><div class="pills">` +
+      c.slice(0, shown).map(x => `<span class="pill${M.query[x.j] ? " q" : ""}" data-mol="${x.j}" data-sim="${x.s}">${esc(M.name[x.j])} · <strong>${x.s.toFixed(3)}</strong></span>`).join("") +
+      (c.length > shown ? `<span class="note">… and ${c.length - shown} more, each with a score ≤ ${c[shown - 1].s.toFixed(3)}</span>` : "") + `</div></details>`;
   }
-  h += `<h3>All molecules in SOM cell (${Math.floor(u / W)}, ${u % W})</h3><div class="pills">` +
-    allByUnit[u].map(j => `<span class="pill${M.query[j] ? " q" : ""}${j === i ? " sel" : ""}" onclick="selectMol(${j})" title="${esc(M.id[j])}">${esc(M.name[j])}</span>`).join("") + `</div>`;
-  $("sel").innerHTML = h;
+  const openViews = new Set([...document.querySelectorAll("#evaluation details[data-view]")].filter(d => d.open).map(d => d.dataset.view));
+  $("evaluation").innerHTML = h;
+  for (const d of document.querySelectorAll("#evaluation details[data-view]")) if (openViews.has(d.dataset.view)) d.open = true;
+}
+
+function renderSelection() {
+  const i = selected;
+  if (i < 0) { for (const id of ["structure", "props", "cell", "similar", "evaluation"]) $(id).innerHTML = ""; $("props").innerHTML = '<p class="note">Select a molecule in either view, or search one.</p>'; return; }
+  const u = A.som_unit[i];
+  $("structure").innerHTML = img(i);
+  $("props").innerHTML = `
+    <div><strong>${esc(M.name[i])}</strong></div>
+    <div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(M.id[i])}/" target="_blank" rel="noopener">${esc(M.id[i])}</a> · ${setTag(i)}</div>
+    <div>MW ${M.mw[i]} Da · logP ${M.logp[i]} · max phase ${M.phase[i]} · ${M.n_bits[i]} fingerprint bits set</div>
+    <div>SOM cell ${cellName(u)} · distance to its prototype ${M.proto_dist[i].toFixed(3)}</div>`;
+  renderCell(i); renderSimilar(i); renderEvaluation(i);
 }
 
 // ---------- results ----------
@@ -544,8 +707,8 @@ function renderResults() {
   let t = `<thead><tr><th class="l">r</th><th class="l">View</th><th>Mean cands</th><th>Median</th><th>p10–p90</th>${ks.map(k => `<th>Recall@${k} (%)</th>`).join("")}<th class="l">Runs</th></tr></thead><tbody>`;
   for (const row of res.table) t += `<tr><td class="l">${row.radius}</td><td class="l">${esc(row.label)}</td><td>${row.candidates.mean.toFixed(1)}</td><td>${row.candidates.median}</td><td>${row.candidates.p10}–${row.candidates.p90}</td>${ks.map(k => `<td>${cell(row["recall@" + k])}</td>`).join("")}<td class="l"><small>${esc(row.runs)}</small></td></tr>`;
   $("mainTable").innerHTML = t + "</tbody>";
-  let c = `<thead><tr><th class="l">View</th><th>Build</th><th>Queries (${res.n_queries})</th><th>First call / JIT</th><th>Peak RSS</th><th class="l">Scope</th></tr></thead><tbody>`;
-  for (const row of res.cost) c += `<tr><td class="l">${esc(row.label)}</td><td>${esc(row.build)}</td><td>${esc(row.queries)}</td><td>${esc(row.first_call)}</td><td>${esc(row.rss)}</td><td class="wrap"><small>${esc(row.scope)}</small></td></tr>`;
+  let c = `<thead><tr><th class="l">View</th><th>Training (references)</th><th>Projection of the ${res.n_queries} queries (one batch)</th><th>Warm-up</th><th>Peak RSS</th><th class="l">Scope</th></tr></thead><tbody>`;
+  for (const row of res.cost) c += `<tr><td class="l">${esc(row.label)}</td><td>${esc(row.build)}</td><td>${esc(row.queries)}</td><td class="wrap">${esc(row.first_call)}</td><td>${esc(row.rss)}</td><td class="wrap"><small>${esc(row.scope)}</small></td></tr>`;
   $("costTable").innerHTML = c + "</tbody>";
   $("costNote").innerHTML = res.cost_note_html;
   $("refSeed").textContent = res.reference_som_seed;
@@ -556,7 +719,9 @@ function renderResults() {
 }
 
 // ---------- wiring ----------
-$("subtitle").textContent = A.meta.subtitle;
+$("catalogue").textContent = A.meta.catalogue;
+$("about").innerHTML = [["Catalogue", A.meta.catalogue], ["Fingerprint", A.meta.fingerprint], ["Score", A.meta.metric], ["SOM", A.meta.som],
+  ["PCA and UMAP", A.meta.projections]].map(([a, b]) => `<li><strong>${a}</strong>: ${esc(b)}</li>`).join("");
 A.radii.forEach(r => $("radius").add(new Option(`${r} (${(2 * r + 1) ** 2} cells)`, r)));
 $("radius").value = A.meta.default_radius;
 A.ks.forEach(k => { $("kSel").add(new Option(k, k)); $("curveK").add(new Option(`recall@${k}`, k)); });
@@ -584,14 +749,23 @@ $("search").addEventListener("input", e => {
   let hits = pick(t => t === q);
   if (!hits.length) hits = pick(t => t.startsWith(q));
   if (!hits.length) hits = pick(t => t.includes(q));
-  if (!hits.length) { $("msg").textContent = "No matching molecule."; return; }
+  if (!hits.length) { $("msg").textContent = `No molecule of this catalogue (${N.toLocaleString("en")} molecules) matches.`; return; }
   const i = hits[0];
   selectMol(i, `Found ${M.name[i]} (${M.id[i]}), ${M.query[i] ? "held-out query" : "reference"}` + (hits.length > 1 ? ` — first of ${hits.length} matches` : ""));
 });
+const ID_INDEX = new Map(M.id.map((id, i) => [id, i]));
+function fromHash() {
+  const m = /^#mol=(.+)$/.exec(location.hash);
+  if (!m) return false;
+  const id = decodeURIComponent(m[1]), i = ID_INDEX.get(id);
+  if (i === undefined) { $("msg").textContent = `${id} is not in this catalogue.`; return false; }
+  if (i !== selected) selectMol(i, `Located ${M.name[i]} (${M.id[i]})`);
+  return true;
+}
+window.addEventListener("hashchange", fromHash);
 window.addEventListener("resize", drawAll);
 renderLegend();
-const start = M.id.indexOf(A.meta.default_molecule);
-selectMol(start >= 0 ? start : NR, "");
+if (!fromHash()) { const start = ID_INDEX.get(A.meta.default_molecule); selectMol(start !== undefined ? start : NR, ""); }
 renderResults();
 </script>
 </body>

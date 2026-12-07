@@ -9,15 +9,24 @@ All three are fit on the same 2,458 reference molecules. The page compares what 
 
 **Live demo: <https://yoch.github.io/sparse-som/molecular-atlas/>**
 
-In the demo you can:
-- pick a view for each of the two panels: SOM, PCA, or UMAP with `n_neighbors` 15 or 50;
-- select a molecule in either panel and see it in both. You can also search a name or ChEMBL ID among the references and the held-out queries;
-- inspect the selection:
-  - its RDKit structure and properties;
-  - its true nearest references by exact Tanimoto;
-  - the candidates of each view, with the neighbors each view found or missed;
-- list every molecule of a SOM cell, and navigate across the wrap-around borders of the torus;
-- color all views on the same scales (molecular weight, clinical phase, reference or query). The U-matrix shading is specific to the SOM.
+The catalogue is this clinical subset of ChEMBL_37, not all of ChEMBL. The page offers four journeys:
+- **Locate a molecule on the map:** search a name or ChEMBL ID among the references and the held-out queries, click a dot in either panel, or open a link `index.html#mol=<ChEMBL ID>`. The molecule is shown in both panels; each panel shows the SOM, PCA, or UMAP with `n_neighbors` 15 or 50.
+- **Explore this cell:** the SOM cell of the selected molecule.
+  - Its **representatives** are the three references nearest to the cell's prototype, by Euclidean distance (lower = closer).
+  - The prototype is a learned vector of 2048 numbers, not necessarily a real molecule.
+  - The list of all members, sorted by the same distance, separates the references from the held-out queries.
+  - The place of a dot inside a cell carries no extra proximity.
+- **Most similar references by Morgan/Tanimoto:** the k most similar references, from an exhaustive comparison with the 2,458 references.
+  - The fingerprint is Morgan radius 2, 2048 bits, with chirality not encoded.
+  - Every reference tied with the k-th score is listed.
+  - Each row gives the reference's SOM cell and its distance on the torus.
+- **Compare representations:**
+  - for the selected molecule, in a collapsed section: the recall of each view and which of the most similar references each view finds; then the candidates of each view, sorted by Tanimoto similarity computed in the page for every candidate;
+  - below the maps, the benchmark on the held-out queries.
+
+All views share the same color scales (molecular weight, clinical phase, reference or query). The U-matrix shading is specific to the SOM.
+
+"Exact" means here an exhaustive comparison under the stated fingerprint and metric, within the stated catalogue. The Tanimoto similarity is the number of bits set in both fingerprints divided by the number set in either. It is not a percentage of shared structure. The members of a cell, or the most similar references, need not share a target, an activity or a pharmacological family.
 
 The page and its drawings are built by the [`pages` workflow](../../.github/workflows/pages.yml) and are not stored in the repository. To build them locally, see [Regeneration](#regeneration).
 
@@ -65,7 +74,7 @@ The results compare these complete configurations. The SOM learns a Euclidean ma
 **Budget matched query by query** ([`comparison.py`](comparison.py)):
 - **SOM, at radius r:** the candidates are the references in the cells within Chebyshev distance `r` of the query's winning cell on the torus. Each cell counts once, even where a large radius wraps onto itself.
 - **PCA and UMAP:** for each query, B = its number of SOM candidates at that radius. The candidates are the B references nearest to the query in the 2D view. Distances are computed on coordinates rounded to 4 decimals, the ones the page uses. A distance tie is broken by reference order.
-- The molecules of a SOM cell are never ordered among themselves, by a jitter or by their true similarity.
+- The molecules of a SOM cell are never ordered among themselves, by a jitter or by their Tanimoto similarity to the query.
 
 Recall@k is the tie-aware definition [described below](#held-out-exact-binary-tanimoto-evaluation).
 
@@ -116,7 +125,7 @@ What the numbers say:
 
 From [`comparison.json`](comparison.json), measured on a 4-CPU Linux x86_64 machine with 2 threads, mean [min–max] over the seeds:
 
-| View | Build | 615 queries | First call (JIT) | Peak RSS | Scope |
+| View | Training (2,458 references) | Projection of the 615 queries (one batch) | Warm-up | Peak RSS | Scope |
 | --- | ---: | ---: | ---: | ---: | --- |
 | SOM | 0.24 s [0.22–0.29] | 0.0015 s | none | 10.1 MiB (training) · 190 MiB (queries) | training: native `sparse-bsom` process; queries: `FrozenProjector` in a Python process |
 | PCA-2D | 3.4 s | 0.008 s | none | 414 MiB | Python process (dense float64 matrix, exact SVD) |
@@ -126,11 +135,14 @@ From [`comparison.json`](comparison.json), measured on a 4-CPU Linux x86_64 mach
 **Scopes of the measures:**
 - **Separate processes:** each projection runs in its own fresh Python process ([`projections.py`](projections.py) `worker`). Its peak RSS covers the interpreter, the libraries, the fingerprints and the method. About 190 MiB is already there before any fit.
 - **SOM training:** the measure covers the native `sparse-bsom` process alone (VmHWM). Its build time is the training time reported by the engine.
+- **Projection:** the times map the whole batch of 615 held-out queries at once. For the SOM, that is the 1.5 ms of `FrozenProjector`; UMAP's `transform` of the same batch takes several seconds.
 - **UMAP:**
-  - its first call compiles numba code, or loads it from numba's cache; this is timed apart from the fit;
+  - before its timed fit, each process runs a warm-up: a fit on 150 synthetic rows and a transform of 50 more. This warm-up compiles numba code, or loads it from numba's cache. It also includes the algorithmic work on those rows, so it is not a pure compilation time;
   - a fixed `random_state` makes UMAP run on one thread.
+- **Not timed:** generating the candidates, computing the Tanimoto similarities and selecting the k most similar. These steps belong to the evaluation.
+- **The page:** coordinates, cells and similarity lists are computed when the page is built. Selecting a molecule projects nothing. The page only recomputes that molecule's candidates and their Tanimoto scores.
 
-These are the costs of this build, not a tuned benchmark.
+The SOM learns with the Euclidean distance on the fingerprints, and UMAP with the Jaccard distance, whose complement is the Tanimoto similarity used for scoring. These results compare these complete configurations; they are not a general ranking of the methods. These are the costs of this build, not a tuned benchmark.
 
 ### Reproducibility
 
@@ -151,7 +163,7 @@ The results above come from script commit `6229555` and the engine installed by 
 
 ## Held-out exact binary Tanimoto evaluation
 
-Training uses **Euclidean distance** (`BSom`). Retrieval is evaluated with **exact binary Tanimoto similarity**: 615 held-out queries against the 2,458 reference compounds (mean true top-1 Tanimoto = `0.5159`).
+Training uses **Euclidean distance** (`BSom`). Retrieval is evaluated with the **Tanimoto similarity of the binary fingerprints**, computed exhaustively: 615 held-out queries against the 2,458 reference compounds (mean Tanimoto of the most similar reference = `0.5159`).
 
 Recall@k is the fraction of a query's k nearest reference molecules that are among its candidates. The molecules strictly more similar than the k-th one count one each. The molecules tied with the k-th one share the remaining places, so a tied candidate never stands in for a missed, more similar one. This is the best recall over the admissible sets of k nearest neighbors. [`retrieval_metrics.py`](retrieval_metrics.py) computes it, and [`test_retrieval_metrics.py`](test_retrieval_metrics.py) checks it against an enumeration of these sets. The page applies the same rule to the selected molecule's list of neighbors: when more molecules are tied than there are places left, an unchosen tied molecule is not counted as missed once enough of them are found.
 
