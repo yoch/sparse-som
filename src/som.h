@@ -178,6 +178,19 @@ inline void check_toroidal_grid(topology topo, bool toroidal, size_t height)
                                     + std::to_string(height));
 }
 
+// a map needs at least one unit: the BMU search, training and the grid
+// measures all assume one. Som and BSom check it before allocating their
+// codebook; Projector checks it before reading or copying the codebook
+// (its member buffers, sized from h * w, are then still empty). Cython
+// turns std::invalid_argument into ValueError.
+inline void check_grid(topology topo, bool toroidal, size_t height, size_t width)
+{
+    if (height == 0 || width == 0)
+        throw std::invalid_argument("map height and width must be positive, got "
+                                    + std::to_string(height) + " x " + std::to_string(width));
+    check_toroidal_grid(topo, toroidal, height);
+}
+
 }
 
 
