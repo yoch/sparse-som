@@ -54,11 +54,7 @@ from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
-from rdkit import Chem, RDLogger, __version__ as RDKIT_VERSION
-from rdkit.Chem import Descriptors, rdFingerprintGenerator
-from rdkit.Chem.Draw import rdMolDraw2D
-from rdkit.Chem.MolStandardize import rdMolStandardize
-from rdkit.Chem.Scaffolds import MurckoScaffold
+from rdkit import RDLogger, __version__ as RDKIT_VERSION
 
 from sparse_som import FrozenProjector, topology
 
@@ -68,6 +64,10 @@ from retrieval_metrics import kth_thresholds, recall_at_k  # noqa: E402
 import atlas_page  # noqa: E402
 import comparison as cmp  # noqa: E402
 import projections  # noqa: E402
+# the molecule catalogue shared with the exact search demo
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "molecular-common"))
+from molecules import (FP_BITS, FP_RADIUS, SPLIT_SEED, historical_split,  # noqa: E402
+                       load_and_standardize, render_mol_svg, sha256_file, sha256_text)
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -88,10 +88,6 @@ CHEMBL_QUERY = (
 )
 
 # Hyperparameters
-FP_RADIUS = 2
-FP_BITS = 2048
-SPLIT_SEED = 42
-TRAIN_FRAC = 0.80
 GRID_H = 12
 GRID_W = 15
 N_UNITS = GRID_H * GRID_W
@@ -113,14 +109,6 @@ CURVE_BUDGETS = (1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500,
 COORD_DECIMALS = 4                # coordinates are rounded once, before any evaluation
 DEFAULT_RADIUS = 1
 DEFAULT_MOLECULE = None           # first held-out query when None
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def fetch_chembl_tsv(out_path: Path) -> dict:
@@ -172,82 +160,6 @@ def fetch_chembl_tsv(out_path: Path) -> dict:
         "chembl_release_date": release_date,
         "raw_rows": len(rows),
     }
-
-
-def load_and_standardize(tsv_path: Path):
-    """Standardize SMILES with RDKit, filter size, deduplicate by canonical SMILES."""
-    lfc = rdMolStandardize.LargestFragmentChooser()
-    uncharger = rdMolStandardize.Uncharger()
-    fgen = rdFingerprintGenerator.GetMorganGenerator(radius=FP_RADIUS, fpSize=FP_BITS)
-
-    raw_count = 0
-    parse_fail = 0
-    size_filtered = 0
-    dup_removed = 0
-    seen_smiles = {}
-    records = []
-
-    with open(tsv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f, delimiter="\t")
-        for row in reader:
-            raw_count += 1
-            cid = row["chembl_id"].strip()
-            name = row["pref_name"].strip()
-            phase = float(row["max_phase"]) if row["max_phase"] else 0.0
-            raw_smi = row["raw_smiles"].strip()
-
-            mol = Chem.MolFromSmiles(raw_smi)
-            if mol is None:
-                parse_fail += 1
-                continue
-            try:
-                mol = lfc.choose(mol)
-                mol = uncharger.uncharge(mol)
-                Chem.SanitizeMol(mol)
-            except Exception:
-                parse_fail += 1
-                continue
-
-            n_heavy = mol.GetNumHeavyAtoms()
-            mw = Descriptors.MolWt(mol)
-            if n_heavy < 6 or n_heavy > 80 or mw > 1000.0:
-                size_filtered += 1
-                continue
-
-            std_smi = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
-            if std_smi in seen_smiles:
-                dup_removed += 1
-                continue
-            seen_smiles[std_smi] = cid
-
-            fp = fgen.GetFingerprint(mol)
-            on_bits = list(fp.GetOnBits())
-            if not on_bits:
-                size_filtered += 1
-                continue
-
-            logp = Descriptors.MolLogP(mol)
-            scaf = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
-            records.append({
-                "chembl_id": cid,
-                "name": name or cid,
-                "max_phase": phase,
-                "smiles": std_smi,
-                "mw": round(float(mw), 1),
-                "logp": round(float(logp), 2),
-                "n_bits": len(on_bits),
-                "on_bits": on_bits,
-                "scaffold": scaf,
-            })
-
-    stats = {
-        "raw_count": raw_count,
-        "parse_fail": parse_fail,
-        "size_filtered": size_filtered,
-        "duplicates_removed": dup_removed,
-        "kept_unique": len(records),
-    }
-    return records, stats
 
 
 def records_to_csr(records, indices):
@@ -627,27 +539,6 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     }
 
 
-def render_mol_svg(smiles: str, width: int = 210, height: int = 150) -> str:
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return ""
-    rdMolDraw2D.PrepareMolForDrawing(mol)
-    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
-    opts = drawer.drawOptions()
-    opts.clearBackground = False
-    opts.padding = 0.08
-    drawer.DrawMolecule(mol)
-    drawer.FinishDrawing()
-    svg = drawer.GetDrawingText()
-    # Strip XML header, verbose class attrs, and excess float precision for compact static demo
-    svg = re.sub(r"<\?xml[^>]*\?>\s*", "", svg)
-    svg = re.sub(r"<!--.*?-->", "", svg, flags=re.S)
-    svg = re.sub(r"\sclass='[^']*'", "", svg)
-    svg = re.sub(r"(\d+\.\d)\d+", r"\1", svg)
-    svg = re.sub(r"\s+", " ", svg).strip()
-    return svg
-
-
 def tanimoto(A: sp.csr_matrix, B: sp.csr_matrix) -> np.ndarray:
     """Exact binary Tanimoto similarity of the rows of A against the rows of B."""
     a = np.asarray(A.sum(axis=1)).ravel().astype(np.float64)
@@ -682,10 +573,6 @@ def run_worker(method: str, inp: Path, out: Path, threads: int, **kw):
     cost = json.loads(proc.stdout.strip().splitlines()[-1])
     with np.load(out) as d:
         return cost, {k: d[k] for k in d.files}
-
-
-def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def spread(values) -> dict:
@@ -724,11 +611,8 @@ def main():
     print(f"Standardization: {std_stats}", flush=True)
 
     # Deterministic 80/20 split after deduplication
-    rng = np.random.default_rng(SPLIT_SEED)
-    perm = rng.permutation(len(records))
-    n_ref = int(round(len(records) * TRAIN_FRAC))
-    ref_idx = perm[:n_ref]
-    qry_idx = perm[n_ref:]
+    ref_idx, qry_idx, rng = historical_split(len(records))
+    n_ref = len(ref_idx)
 
     X_ref = records_to_csr(records, ref_idx)
     X_qry = records_to_csr(records, qry_idx)
@@ -970,6 +854,7 @@ def main():
     engine = bench.engine_provenance()
     bsom_bin = REPO_ROOT / "build" / "sparse-bsom"
     script_files = {p.name: sha256_file(p) for p in sorted(HERE.glob("*.py"))}
+    script_files["../molecular-common/molecules.py"] = sha256_file(HERE.parent / "molecular-common" / "molecules.py")
     versions = {"python": platform.python_version(), "numpy": np.__version__, "scipy": __import__("scipy").__version__,
                 "rdkit": RDKIT_VERSION, "sparse_som": engine["version"]}
     from importlib import metadata

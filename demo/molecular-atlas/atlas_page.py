@@ -677,7 +677,8 @@ function renderSelection() {
     <div><strong>${esc(M.name[i])}</strong></div>
     <div><a href="https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(M.id[i])}/" target="_blank" rel="noopener">${esc(M.id[i])}</a> · ${setTag(i)}</div>
     <div>MW ${M.mw[i]} Da · logP ${M.logp[i]} · max phase ${M.phase[i]} · ${M.n_bits[i]} fingerprint bits set</div>
-    <div>SOM cell ${cellName(u)} · distance to its prototype ${M.proto_dist[i].toFixed(3)}</div>`;
+    <div>SOM cell ${cellName(u)} · distance to its prototype ${M.proto_dist[i].toFixed(3)}</div>
+    <div><a href="../molecular-search/index.html#q=${encodeURIComponent(M.id[i])}">Find its neighbors in the whole catalogue</a> (exact search, all ${N.toLocaleString("en")} molecules)</div>`;
   renderCell(i); renderSimilar(i); renderEvaluation(i);
 }
 

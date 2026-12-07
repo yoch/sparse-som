@@ -1,7 +1,7 @@
 name: pages
 
-# Builds the molecular atlas demo (demo/molecular-atlas) and publishes it on
-# GitHub Pages from master. Pull requests only build it.
+# Builds the molecular demos (demo/molecular-search, demo/molecular-atlas) and
+# publishes them on GitHub Pages from master. Pull requests only build them.
 on:
   push:
     branches: [master]
@@ -33,7 +33,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - name: Install
+      # the exact search is built first, before sparse-som and UMAP are installed
+      - name: Install the exact search demo (RDKit and numpy only)
+        run: python -m pip install -r demo/molecular-search/requirements.txt
+      - name: Test the shared catalogue and the exact search
+        run: python -m pytest -q demo/molecular-common demo/molecular-search
+      - name: Build the exact search demo
+        run: python demo/molecular-search/build_search.py --out _site/molecular-search
+      - name: Install the atlas (UMAP, sparse-som)
         run: python -m pip install -r demo/molecular-atlas/requirements.txt ./python
       - name: Test the atlas (metrics, comparison, page data, UMAP smoke test)
         run: python -m pytest -q demo/molecular-atlas
@@ -49,10 +56,15 @@ jobs:
           cat > _site/index.html <<'EOF'
           <!DOCTYPE html>
           <html lang="en"><head><meta charset="utf-8">
-          <meta http-equiv="refresh" content="0; url=molecular-atlas/">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
           <title>sparse-som demos</title></head>
-          <body><p><a href="molecular-atlas/">Molecular fingerprint atlas</a> ·
-          <a href="https://github.com/yoch/sparse-som">sparse-som on GitHub</a></p></body></html>
+          <body style="font-family:sans-serif;max-width:720px;margin:2em auto;padding:0 1em">
+          <h1>sparse-som demos</h1>
+          <ul>
+          <li><a href="molecular-atlas/">Molecular fingerprint atlas</a>: SOM, PCA and UMAP views of 3,073 ChEMBL_37 clinical molecules, compared.</li>
+          <li><a href="molecular-search/">Exact similarity search</a>: the most similar molecules of the same catalogue, by Morgan fingerprint and Tanimoto score.</li>
+          </ul>
+          <p><a href="https://github.com/yoch/sparse-som">sparse-som on GitHub</a></p></body></html>
           EOF
       - uses: actions/upload-pages-artifact@v4
         with:
