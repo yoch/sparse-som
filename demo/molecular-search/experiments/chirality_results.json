@@ -1,0 +1,2702 @@
+{
+ "rdkit": "2026.09.3",
+ "k": 10,
+ "molecules": 3073,
+ "fingerprint_A": "Morgan r2 2048 bits, includeChirality=False",
+ "fingerprint_B": "Morgan r2 2048 bits, includeChirality=True",
+ "controls": {
+  "molecules_without_stereo": 1550,
+  "with_identical_bits": 1550,
+  "pairs_between_them": 1200475,
+  "pairs_with_a_different_score": 0
+ },
+ "molecules_with_stereo": 1523,
+ "pair_scores": {
+  "pairs": 4720128,
+  "changed": 1892233,
+  "increased": 856341,
+  "decreased": 1035892,
+  "min_change": -0.5517241379310345,
+  "max_change": 0.10952380952380958,
+  "identical_fingerprints_A": 99,
+  "identical_fingerprints_B": 27
+ },
+ "results": {
+  "queries": 3073,
+  "same_list": 1124,
+  "same_set_other_order": 613,
+  "with_replaced_results": 1336,
+  "replaced_histogram": {
+   "0": 1737,
+   "1": 787,
+   "2": 297,
+   "3": 150,
+   "4": 57,
+   "5": 28,
+   "6": 15,
+   "7": 2
+  },
+  "with_replaced_results_among_stereo_free_queries": 345
+ },
+ "examples": [
+  {
+   "query": "CHEMBL1201752",
+   "name": "IXABEPILONE",
+   "replaced": 7,
+   "A": [
+    [
+     "CHEMBL94657",
+     0.76
+    ],
+    [
+     "CHEMBL269671",
+     0.1932
+    ],
+    [
+     "CHEMBL77",
+     0.1932
+    ],
+    [
+     "CHEMBL4297622",
+     0.1923
+    ],
+    [
+     "CHEMBL1167",
+     0.1889
+    ],
+    [
+     "CHEMBL1863513",
+     0.1776
+    ],
+    [
+     "CHEMBL1200732",
+     0.1754
+    ],
+    [
+     "CHEMBL2165402",
+     0.1753
+    ],
+    [
+     "CHEMBL4802161",
+     0.1743
+    ],
+    [
+     "CHEMBL1201173",
+     0.1717
+    ]
+   ],
+   "B": [
+    [
+     "CHEMBL94657",
+     0.7467
+    ],
+    [
+     "CHEMBL269732",
+     0.1866
+    ],
+    [
+     "CHEMBL4297622",
+     0.1827
+    ],
+    [
+     "CHEMBL1167",
+     0.1798
+    ],
+    [
+     "CHEMBL1200686",
+     0.1791
+    ],
+    [
+     "CHEMBL3989904",
+     0.1778
+    ],
+    [
+     "CHEMBL90593",
+     0.1758
+    ],
+    [
+     "CHEMBL1630578",
+     0.1724
+    ],
+    [
+     "CHEMBL2106825",
+     0.1702
+    ],
+    [
+     "CHEMBL1200600",
+     0.17
+    ]
+   ]
+  },
+  {
+   "query": "CHEMBL94657",
+   "name": "PATUPILONE",
+   "replaced": 7,
+   "A": [
+    [
+     "CHEMBL1201752",
+     0.76
+    ],
+    [
+     "CHEMBL1167",
+     0.2069
+    ],
+    [
+     "CHEMBL2165402",
+     0.1915
+    ],
+    [
+     "CHEMBL1201173",
+     0.1875
+    ],
+    [
+     "CHEMBL90593",
+     0.186
+    ],
+    [
+     "CHEMBL4288984",
+     0.1852
+    ],
+    [
+     "CHEMBL269671",
+     0.1839
+    ],
+    [
+     "CHEMBL77",
+     0.1839
+    ],
+    [
+     "CHEMBL1863513",
+     0.181
+    ],
+    [
+     "CHEMBL1200732",
+     0.1786
+    ]
+   ],
+   "B": [
+    [
+     "CHEMBL1201752",
+     0.7467
+    ],
+    [
+     "CHEMBL269732",
+     0.197
+    ],
+    [
+     "CHEMBL267345",
+     0.1901
+    ],
+    [
+     "CHEMBL1200686",
+     0.1894
+    ],
+    [
+     "CHEMBL1201139",
+     0.1875
+    ],
+    [
+     "CHEMBL4288984",
+     0.1869
+    ],
+    [
+     "CHEMBL2106825",
+     0.1848
+    ],
+    [
+     "CHEMBL1476022",
+     0.1837
+    ],
+    [
+     "CHEMBL1167",
+     0.1818
+    ],
+    [
+     "CHEMBL2105722",
+     0.1809
+    ]
+   ]
+  },
+  {
+   "query": "CHEMBL1200604",
+   "name": "TROPICAMIDE",
+   "replaced": 6,
+   "A": [
+    [
+     "CHEMBL2146146",
+     0.3333
+    ],
+    [
+     "CHEMBL4297364",
+     0.3175
+    ],
+    [
+     "CHEMBL2251240",
+     0.3167
+    ],
+    [
+     "CHEMBL1354199",
+     0.3115
+    ],
+    [
+     "CHEMBL1621597",
+     0.3115
+    ],
+    [
+     "CHEMBL681",
+     0.3103
+    ],
+    [
+     "CHEMBL2165224",
+     0.3065
+    ],
+    [
+     "CHEMBL1194666",
+     0.3061
+    ],
+    [
+     "CHEMBL1256901",
+     0.2985
+    ],
+    [
+     "CHEMBL3544906",
+     0.2917
+    ]
+   ],
+   "B": [
+    [
+     "CHEMBL2146146",
+     0.3276
+    ],
+    [
+     "CHEMBL681",
+     0.3103
+    ],
+    [
+     "CHEMBL1621597",
+     0.3065
+    ],
+    [
+     "CHEMBL1194666",
+     0.3061
+    ],
+    [
+     "CHEMBL2105732",
+     0.2807
+    ],
+    [
+     "CHEMBL259209",
+     0.2807
+    ],
+    [
+     "CHEMBL1200446",
+     0.2778
+    ],
+    [
+     "CHEMBL1453317",
+     0.2745
+    ],
+    [
+     "CHEMBL1256841",
+     0.2667
+    ],
+    [
+     "CHEMBL316561",
+     0.2667
+    ]
+   ]
+  },
+  {
+   "query": "CHEMBL1256987",
+   "name": "FUSIDATE SODIUM",
+   "replaced": 6,
+   "A": [
+    [
+     "CHEMBL717",
+     0.2644
+    ],
+    [
+     "CHEMBL2104489",
+     0.2529
+    ],
+    [
+     "CHEMBL1091",
+     0.2473
+    ],
+    [
+     "CHEMBL3545057",
+     0.2455
+    ],
+    [
+     "CHEMBL1200757",
+     0.2418
+    ],
+    [
+     "CHEMBL1201048",
+     0.2414
+    ],
+    [
+     "CHEMBL1364144",
+     0.2396
+    ],
+    [
+     "CHEMBL1170",
+     0.2386
+    ],
+    [
+     "CHEMBL1201139",
+     0.2386
+    ],
+    [
+     "CHEMBL1200648",
+     0.2381
+    ]
+   ],
+   "B": [
+    [
+     "CHEMBL1201048",
+     0.2442
+    ],
+    [
+     "CHEMBL1200648",
+     0.2404
+    ],
+    [
+     "CHEMBL1200722",
+     0.2391
+    ],
+    [
+     "CHEMBL717",
+     0.2386
+    ],
+    [
+     "CHEMBL1201064",
+     0.2366
+    ],
+    [
+     "CHEMBL1201749",
+     0.2353
+    ],
+    [
+     "CHEMBL1200624",
+     0.2333
+    ],
+    [
+     "CHEMBL240597",
+     0.2326
+    ],
+    [
+     "CHEMBL1200538",
+     0.2316
+    ],
+    [
+     "CHEMBL1200757",
+     0.2308
+    ]
+   ]
+  },
+  {
+   "query": "CHEMBL1372950",
+   "name": "NICERGOLINE",
+   "replaced": 6,
+   "A": [
+    [
+     "CHEMBL1065",
+     0.3118
+    ],
+    [
+     "CHEMBL119443",
+     0.2323
+    ],
+    [
+     "CHEMBL1200843",
+     0.2277
+    ],
+    [
+     "CHEMBL2105161",
+     0.2262
+    ],
+    [
+     "CHEMBL1643895",
+     0.2128
+    ],
+    [
+     "CHEMBL3039504",
+     0.211
+    ],
+    [
+     "CHEMBL157138",
+     0.21
+    ],
+    [
+     "CHEMBL190044",
+     0.2088
+    ],
+    [
+     "CHEMBL4847050",
+     0.2079
+    ],
+    [
+     "CHEMBL3137310",
+     0.2075
+    ]
+   ],
+   "B": [
+    [
+     "CHEMBL1065",
+     0.3085
+    ],
+    [
+     "CHEMBL5095056",
+     0.2376
+    ],
+    [
+     "CHEMBL1657",
+     0.2268
+    ],
+    [
+     "CHEMBL2105161",
+     0.2262
+    ],
+    [
+     "CHEMBL190044",
+     0.2222
+    ],
+    [
+     "CHEMBL603",
+     0.2212
+    ],
+    [
+     "CHEMBL248095",
+     0.2211
+    ],
+    [
+     "CHEMBL3137310",
+     0.219
+    ],
+    [
+     "CHEMBL193240",
+     0.2188
+    ],
+    [
+     "CHEMBL1701",
+     0.2169
+    ]
+   ]
+  }
+ ],
+ "stereoisomer_groups": {
+  "groups": 69,
+  "molecules": 141,
+  "queries_with_identical_fingerprint_A": 141,
+  "queries_with_identical_fingerprint_B": 6,
+  "others_rank_first_A": 141,
+  "others_rank_first_B": 136,
+  "queries": [
+   {
+    "query": "CHEMBL1000",
+    "group": [
+     "CHEMBL1000",
+     "CHEMBL1201190"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201190",
+    "group": [
+     "CHEMBL1000",
+     "CHEMBL1201190"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1002",
+    "group": [
+     "CHEMBL1002",
+     "CHEMBL1441059"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7838
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1441059",
+    "group": [
+     "CHEMBL1002",
+     "CHEMBL1441059"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7838
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1029",
+    "group": [
+     "CHEMBL1029",
+     "CHEMBL1086997"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.931
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1086997",
+    "group": [
+     "CHEMBL1029",
+     "CHEMBL1086997"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.931
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1067",
+    "group": [
+     "CHEMBL1067",
+     "CHEMBL315985"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL315985",
+    "group": [
+     "CHEMBL1067",
+     "CHEMBL315985"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1090",
+    "group": [
+     "CHEMBL1090",
+     "CHEMBL477"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.95
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL477",
+    "group": [
+     "CHEMBL1090",
+     "CHEMBL477"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.95
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1097205",
+    "group": [
+     "CHEMBL1097205",
+     "CHEMBL486208"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.4483
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL486208",
+    "group": [
+     "CHEMBL1097205",
+     "CHEMBL486208"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.4483
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1098",
+    "group": [
+     "CHEMBL1098",
+     "CHEMBL1200749"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8043
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200749",
+    "group": [
+     "CHEMBL1098",
+     "CHEMBL1200749"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8043
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": false
+   },
+   {
+    "query": "CHEMBL11298",
+    "group": [
+     "CHEMBL11298",
+     "CHEMBL285123"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5789
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL285123",
+    "group": [
+     "CHEMBL11298",
+     "CHEMBL285123"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5789
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL113461",
+    "group": [
+     "CHEMBL113461",
+     "CHEMBL2107378"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2107378",
+    "group": [
+     "CHEMBL113461",
+     "CHEMBL2107378"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1149",
+    "group": [
+     "CHEMBL1149",
+     "CHEMBL172513"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9048
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL172513",
+    "group": [
+     "CHEMBL1149",
+     "CHEMBL172513"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9048
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1185568",
+    "group": [
+     "CHEMBL1185568",
+     "CHEMBL421701"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5738
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL421701",
+    "group": [
+     "CHEMBL1185568",
+     "CHEMBL421701"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5738
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200322",
+    "group": [
+     "CHEMBL1200322",
+     "CHEMBL1200781"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9583
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200781",
+    "group": [
+     "CHEMBL1200322",
+     "CHEMBL1200781"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9583
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200323",
+    "group": [
+     "CHEMBL1200323",
+     "CHEMBL1204165"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6981
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1204165",
+    "group": [
+     "CHEMBL1200323",
+     "CHEMBL1204165"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6981
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200377",
+    "group": [
+     "CHEMBL1200377",
+     "CHEMBL1200782",
+     "CHEMBL19393"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7273,
+     0.7273
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200782",
+    "group": [
+     "CHEMBL1200377",
+     "CHEMBL1200782",
+     "CHEMBL19393"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7273,
+     0.7273
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL19393",
+    "group": [
+     "CHEMBL1200377",
+     "CHEMBL1200782",
+     "CHEMBL19393"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7273,
+     0.7273
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200402",
+    "group": [
+     "CHEMBL1200402",
+     "CHEMBL2111097"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2111097",
+    "group": [
+     "CHEMBL1200402",
+     "CHEMBL2111097"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     1.0
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200437",
+    "group": [
+     "CHEMBL1200437",
+     "CHEMBL170"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7869
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL170",
+    "group": [
+     "CHEMBL1200437",
+     "CHEMBL170"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7869
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200470",
+    "group": [
+     "CHEMBL1200470",
+     "CHEMBL1503"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8462
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1503",
+    "group": [
+     "CHEMBL1200470",
+     "CHEMBL1503"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8462
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200527",
+    "group": [
+     "CHEMBL1200527",
+     "CHEMBL1200641"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7458
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200641",
+    "group": [
+     "CHEMBL1200527",
+     "CHEMBL1200641"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7458
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200538",
+    "group": [
+     "CHEMBL1200538",
+     "CHEMBL1530428"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8852
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1530428",
+    "group": [
+     "CHEMBL1200538",
+     "CHEMBL1530428"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8852
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200559",
+    "group": [
+     "CHEMBL1200559",
+     "CHEMBL358850"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6923
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL358850",
+    "group": [
+     "CHEMBL1200559",
+     "CHEMBL358850"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6923
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200638",
+    "group": [
+     "CHEMBL1200638",
+     "CHEMBL1200961"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200961",
+    "group": [
+     "CHEMBL1200638",
+     "CHEMBL1200961"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200667",
+    "group": [
+     "CHEMBL1200667",
+     "CHEMBL2355051"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7143
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2355051",
+    "group": [
+     "CHEMBL1200667",
+     "CHEMBL2355051"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7143
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200724",
+    "group": [
+     "CHEMBL1200724",
+     "CHEMBL1523964"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6923
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1523964",
+    "group": [
+     "CHEMBL1200724",
+     "CHEMBL1523964"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6923
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200762",
+    "group": [
+     "CHEMBL1200762",
+     "CHEMBL1201302"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.875
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201302",
+    "group": [
+     "CHEMBL1200762",
+     "CHEMBL1201302"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.875
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200825",
+    "group": [
+     "CHEMBL1200825",
+     "CHEMBL350719"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL350719",
+    "group": [
+     "CHEMBL1200825",
+     "CHEMBL350719"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200837",
+    "group": [
+     "CHEMBL1200837",
+     "CHEMBL1691"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9545
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1691",
+    "group": [
+     "CHEMBL1200837",
+     "CHEMBL1691"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9545
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200862",
+    "group": [
+     "CHEMBL1200862",
+     "CHEMBL1330596"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1330596",
+    "group": [
+     "CHEMBL1200862",
+     "CHEMBL1330596"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200863",
+    "group": [
+     "CHEMBL1200863",
+     "CHEMBL250892"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL250892",
+    "group": [
+     "CHEMBL1200863",
+     "CHEMBL250892"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200927",
+    "group": [
+     "CHEMBL1200927",
+     "CHEMBL1659"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1659",
+    "group": [
+     "CHEMBL1200927",
+     "CHEMBL1659"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200979",
+    "group": [
+     "CHEMBL1200979",
+     "CHEMBL1371937"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7419
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1371937",
+    "group": [
+     "CHEMBL1200979",
+     "CHEMBL1371937"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7419
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1200981",
+    "group": [
+     "CHEMBL1200981",
+     "CHEMBL359744"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9722
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL359744",
+    "group": [
+     "CHEMBL1200981",
+     "CHEMBL359744"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9722
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201138",
+    "group": [
+     "CHEMBL1201138",
+     "CHEMBL1908361"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8714
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1908361",
+    "group": [
+     "CHEMBL1201138",
+     "CHEMBL1908361"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8714
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201141",
+    "group": [
+     "CHEMBL1201141",
+     "CHEMBL175"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.75
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL175",
+    "group": [
+     "CHEMBL1201141",
+     "CHEMBL175"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.75
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201192",
+    "group": [
+     "CHEMBL1201192",
+     "CHEMBL1373"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7419
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1373",
+    "group": [
+     "CHEMBL1201192",
+     "CHEMBL1373"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7419
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1201863",
+    "group": [
+     "CHEMBL1201863",
+     "CHEMBL480"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8491
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL480",
+    "group": [
+     "CHEMBL1201863",
+     "CHEMBL480"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8491
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1207745",
+    "group": [
+     "CHEMBL1207745",
+     "CHEMBL3137314"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8806
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL3137314",
+    "group": [
+     "CHEMBL1207745",
+     "CHEMBL3137314"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8806
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1213351",
+    "group": [
+     "CHEMBL1213351",
+     "CHEMBL1593906"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1593906",
+    "group": [
+     "CHEMBL1213351",
+     "CHEMBL1593906"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1235551",
+    "group": [
+     "CHEMBL1235551",
+     "CHEMBL976"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7917
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL976",
+    "group": [
+     "CHEMBL1235551",
+     "CHEMBL976"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7917
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1237082",
+    "group": [
+     "CHEMBL1237082",
+     "CHEMBL2103881"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.56
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2103881",
+    "group": [
+     "CHEMBL1237082",
+     "CHEMBL2103881"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.56
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1256472",
+    "group": [
+     "CHEMBL1256472",
+     "CHEMBL95606"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9474
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL95606",
+    "group": [
+     "CHEMBL1256472",
+     "CHEMBL95606"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9474
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1256786",
+    "group": [
+     "CHEMBL1256786",
+     "CHEMBL1363"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7143
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1363",
+    "group": [
+     "CHEMBL1256786",
+     "CHEMBL1363"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7143
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1288810",
+    "group": [
+     "CHEMBL1288810",
+     "CHEMBL151445"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL151445",
+    "group": [
+     "CHEMBL1288810",
+     "CHEMBL151445"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL135400",
+    "group": [
+     "CHEMBL135400",
+     "CHEMBL1522"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8214
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1522",
+    "group": [
+     "CHEMBL135400",
+     "CHEMBL1522"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8214
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1366933",
+    "group": [
+     "CHEMBL1366933",
+     "CHEMBL654"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7674
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL654",
+    "group": [
+     "CHEMBL1366933",
+     "CHEMBL654"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7674
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1389",
+    "group": [
+     "CHEMBL1389",
+     "CHEMBL2107797"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8077
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2107797",
+    "group": [
+     "CHEMBL1389",
+     "CHEMBL2107797"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8077
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1420",
+    "group": [
+     "CHEMBL1420",
+     "CHEMBL748"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6552
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL748",
+    "group": [
+     "CHEMBL1420",
+     "CHEMBL748"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6552
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL14370",
+    "group": [
+     "CHEMBL14370",
+     "CHEMBL180101"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.68
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL180101",
+    "group": [
+     "CHEMBL14370",
+     "CHEMBL180101"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.68
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1551",
+    "group": [
+     "CHEMBL1551",
+     "CHEMBL240597"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.84
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL240597",
+    "group": [
+     "CHEMBL1551",
+     "CHEMBL240597"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.84
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL157101",
+    "group": [
+     "CHEMBL157101",
+     "CHEMBL295698"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8493
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL295698",
+    "group": [
+     "CHEMBL157101",
+     "CHEMBL295698"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8493
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1624",
+    "group": [
+     "CHEMBL1624",
+     "CHEMBL3545058"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL3545058",
+    "group": [
+     "CHEMBL1624",
+     "CHEMBL3545058"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1682",
+    "group": [
+     "CHEMBL1682",
+     "CHEMBL689"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": false
+   },
+   {
+    "query": "CHEMBL689",
+    "group": [
+     "CHEMBL1682",
+     "CHEMBL689"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7333
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1697753",
+    "group": [
+     "CHEMBL1697753",
+     "CHEMBL6068327"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL6068327",
+    "group": [
+     "CHEMBL1697753",
+     "CHEMBL6068327"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": false
+   },
+   {
+    "query": "CHEMBL1714",
+    "group": [
+     "CHEMBL1714",
+     "CHEMBL2364609"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9394
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2364609",
+    "group": [
+     "CHEMBL1714",
+     "CHEMBL2364609"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9394
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1722",
+    "group": [
+     "CHEMBL1722",
+     "CHEMBL827"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6364
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL827",
+    "group": [
+     "CHEMBL1722",
+     "CHEMBL827"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6364
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL1887891",
+    "group": [
+     "CHEMBL1887891",
+     "CHEMBL2106217"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2106217",
+    "group": [
+     "CHEMBL1887891",
+     "CHEMBL2106217"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7778
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL190083",
+    "group": [
+     "CHEMBL190083",
+     "CHEMBL3989754",
+     "CHEMBL435298"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7714,
+     0.7941
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL3989754",
+    "group": [
+     "CHEMBL190083",
+     "CHEMBL3989754",
+     "CHEMBL435298"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7714,
+     0.7941
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL435298",
+    "group": [
+     "CHEMBL190083",
+     "CHEMBL3989754",
+     "CHEMBL435298"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7941,
+     0.7941
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2105687",
+    "group": [
+     "CHEMBL2105687",
+     "CHEMBL301265"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL301265",
+    "group": [
+     "CHEMBL2105687",
+     "CHEMBL301265"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9444
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2105732",
+    "group": [
+     "CHEMBL2105732",
+     "CHEMBL259209"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6279
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL259209",
+    "group": [
+     "CHEMBL2105732",
+     "CHEMBL259209"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.6279
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL2106195",
+    "group": [
+     "CHEMBL2106195",
+     "CHEMBL77921"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL77921",
+    "group": [
+     "CHEMBL2106195",
+     "CHEMBL77921"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9667
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL256087",
+    "group": [
+     "CHEMBL256087",
+     "CHEMBL470670"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.4483
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL470670",
+    "group": [
+     "CHEMBL256087",
+     "CHEMBL470670"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.4483
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL256105",
+    "group": [
+     "CHEMBL256105",
+     "CHEMBL5314365"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5859
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL5314365",
+    "group": [
+     "CHEMBL256105",
+     "CHEMBL5314365"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.5859
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL269671",
+    "group": [
+     "CHEMBL269671",
+     "CHEMBL77"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9487
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL77",
+    "group": [
+     "CHEMBL269671",
+     "CHEMBL77"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9487
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL294199",
+    "group": [
+     "CHEMBL294199",
+     "CHEMBL313971"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7692
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL313971",
+    "group": [
+     "CHEMBL294199",
+     "CHEMBL313971"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7692
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL301742",
+    "group": [
+     "CHEMBL301742",
+     "CHEMBL701"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9286
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL701",
+    "group": [
+     "CHEMBL301742",
+     "CHEMBL701"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.9286
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL33",
+    "group": [
+     "CHEMBL33",
+     "CHEMBL4"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8545
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL4",
+    "group": [
+     "CHEMBL33",
+     "CHEMBL4"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8545
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL38",
+    "group": [
+     "CHEMBL38",
+     "CHEMBL547",
+     "CHEMBL705"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7609,
+     0.7609
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": false
+   },
+   {
+    "query": "CHEMBL547",
+    "group": [
+     "CHEMBL38",
+     "CHEMBL547",
+     "CHEMBL705"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7609,
+     0.6078
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": false
+   },
+   {
+    "query": "CHEMBL705",
+    "group": [
+     "CHEMBL38",
+     "CHEMBL547",
+     "CHEMBL705"
+    ],
+    "score_A": [
+     1.0,
+     1.0
+    ],
+    "score_B": [
+     0.7609,
+     0.6078
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL384467",
+    "group": [
+     "CHEMBL384467",
+     "CHEMBL632"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8596
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL632",
+    "group": [
+     "CHEMBL384467",
+     "CHEMBL632"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.8596
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL431701",
+    "group": [
+     "CHEMBL431701",
+     "CHEMBL9509"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7903
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL9509",
+    "group": [
+     "CHEMBL431701",
+     "CHEMBL9509"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7903
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL571",
+    "group": [
+     "CHEMBL571",
+     "CHEMBL75435"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7742
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   },
+   {
+    "query": "CHEMBL75435",
+    "group": [
+     "CHEMBL571",
+     "CHEMBL75435"
+    ],
+    "score_A": [
+     1.0
+    ],
+    "score_B": [
+     0.7742
+    ],
+    "others_rank_first_A": true,
+    "others_rank_first_B": true
+   }
+  ]
+ },
+ "cores": {
+  "steroid": {
+   "queries": 191,
+   "mean_share_A": 0.9848167539267016,
+   "mean_share_B": 0.9848167539267015,
+   "queries_lower_B": [
+    "CHEMBL1418176",
+    "CHEMBL1751",
+    "CHEMBL4288984"
+   ],
+   "queries_higher_B": [
+    "CHEMBL1200722",
+    "CHEMBL1200907",
+    "CHEMBL2105738"
+   ]
+  },
+  "penam": {
+   "queries": 26,
+   "mean_share_A": 0.9615384615384616,
+   "mean_share_B": 0.9807692307692307,
+   "queries_lower_B": [],
+   "queries_higher_B": [
+    "CHEMBL1276310",
+    "CHEMBL1439",
+    "CHEMBL4458276"
+   ]
+  },
+  "cephem": {
+   "queries": 43,
+   "mean_share_A": 0.958139534883721,
+   "mean_share_B": 0.9651162790697675,
+   "queries_lower_B": [],
+   "queries_higher_B": [
+    "CHEMBL1604",
+    "CHEMBL1644",
+    "CHEMBL44354"
+   ]
+  },
+  "1,4-benzodiazepine": {
+   "queries": 29,
+   "mean_share_A": 0.7344827586206897,
+   "mean_share_B": 0.7344827586206897,
+   "queries_lower_B": [],
+   "queries_higher_B": []
+  },
+  "4-quinolone-3-carboxylic acid": {
+   "queries": 22,
+   "mean_share_A": 0.9045454545454544,
+   "mean_share_B": 0.8999999999999999,
+   "queries_lower_B": [
+    "CHEMBL3990047"
+   ],
+   "queries_higher_B": []
+  }
+ },
+ "murcko_scaffold": {
+  "queries_with_a_scaffold": 2874,
+  "mean_share_same_scaffold_A": 0.16635351426583161,
+  "mean_share_same_scaffold_B": 0.1670494084899095,
+  "queries_lower_B": 53,
+  "queries_higher_B": 68
+ }
+}

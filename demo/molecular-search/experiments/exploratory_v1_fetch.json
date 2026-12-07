@@ -1,0 +1,46 @@
+{
+ "api": "https://www.ebi.ac.uk/chembl/api/data",
+ "status": {
+  "activities": 24527044,
+  "chembl_db_version": "ChEMBL_37",
+  "chembl_release_date": "2026-05-01",
+  "compound_records": 3824604,
+  "disinct_compounds": 2921148,
+  "publications": 101100,
+  "status": "UP",
+  "targets": 18552
+ },
+ "fetched_utc": "2026-12-07T10:34:29Z",
+ "activity_filter": {
+  "assay_type": "B",
+  "standard_type__in": "IC50,Ki",
+  "standard_relation": "=",
+  "pchembl_value__isnull": "false",
+  "order_by": "molecule_chembl_id",
+  "limit": "1000"
+ },
+ "per_series": 300,
+ "series": {
+  "ABL1": {
+   "target": "CHEMBL1862",
+   "molecules": 300,
+   "activities": 480,
+   "activities_read": 1000,
+   "molecules_seen": 588
+  },
+  "BACE1": {
+   "target": "CHEMBL4822",
+   "molecules": 300,
+   "activities": 372,
+   "activities_read": 1000,
+   "molecules_seen": 810
+  },
+  "HMGCR": {
+   "target": "CHEMBL402",
+   "molecules": 185,
+   "activities": 247,
+   "activities_read": 280,
+   "molecules_seen": 216
+  }
+ }
+}

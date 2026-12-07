@@ -1,0 +1,4 @@
+# The exact search demo needs RDKit and numpy only (no SOM, UMAP or sparse-som).
+numpy==2.5.5
+rdkit==2026.09.3
+pytest

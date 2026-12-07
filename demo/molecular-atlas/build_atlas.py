@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-Build the public, CPU-trained molecular fingerprint atlas for sparse-som (#12).
+Build the molecular fingerprint atlas of sparse-som (#12): the same ChEMBL
+molecules seen through a toroidal SOM, a PCA-2D projection and a UMAP-2D
+projection, with a budget-matched retrieval comparison.
 
-One-command regeneration (needs numpy, scipy, rdkit and the sparse_som package):
+One-command regeneration (see requirements.txt; needs the sparse_som package
+and a C++11 compiler for the native sparse-bsom CLI):
     python3 demo/molecular-atlas/build_atlas.py            # uses committed TSV if present
     python3 demo/molecular-atlas/build_atlas.py --fetch    # re-fetches from ChEMBL REST API
-    python3 demo/molecular-atlas/build_atlas.py --out DIR  # writes DIR/index.html (default: here)
+    python3 demo/molecular-atlas/build_atlas.py --out DIR  # writes DIR/index.html and DIR/mol/
 
 Pipeline:
   1. Fetch or load ChEMBL_37 small molecules with max_phase >= 3 and canonical SMILES.
@@ -15,22 +18,29 @@ Pipeline:
   3. Deterministic 80/20 split (seed=42) after deduplication into reference and
      held-out query sets.
   4. Compute 2048-bit Morgan fingerprints (radius=2) in CSR format.
-  5. Train a toroidal rectangular 12x15 BSom on CPU (-n 8 -W, Euclidean training
-     metric, data-sampled initial codebook, 40 epochs, linear cooling r0=6.0 -> rN=0.5, std=0.3).
+  5. Train toroidal rectangular 12x15 BSoms on CPU (-n 8 -W, Euclidean training
+     metric, data-sampled initial codebook, 40 epochs, linear cooling r0=6.0 -> rN=0.5,
+     std=0.3), one per seed of SOM_SEEDS; the first is the reference map.
      BMUs, quantization and topographic errors come from sparse_som.FrozenProjector.
-  6. Evaluate exact binary Tanimoto recall@1/5/10 and candidate counts on held-out
-     queries for: winning cell alone, winning + 4 orthogonal neighbors, winning + 8
-     Moore neighbors, shuffled-grid baseline (50 permutations), K-means (K=180) and a
-     PCA-2D grid. With ties at the k-th similarity, the tied molecules share the
-     places left by the strictly more similar ones.
-  7. Render RDKit 2D SVG drawings for up to 3 closest exemplars per occupied cell
-     and emit a self-contained static HTML demo (index.html, not committed: the
-     GitHub Pages workflow builds it) and summary metrics (metrics.json).
+  6. Fit PCA-2D and UMAP-2D (Jaccard distance, UMAP_NEIGHBORS x UMAP_SEEDS) on the
+     references only and map the queries with them (projections.py), each in its
+     own process so that its time and memory are measured alone.
+  7. Evaluate exact binary Tanimoto recall@1/5/10 of the held-out queries
+     (comparison.py): SOM neighborhoods of radius 0..3 on the torus, and the same
+     number of candidates per query taken nearest in PCA-2D and UMAP-2D; plus the
+     controls of the reference map: shuffled grid (50 permutations), K-means
+     (K=180) and the PCA-2D quantile grid. With ties at the k-th similarity, the
+     tied molecules share the places left by the strictly more similar ones.
+  8. Write metrics.json (reference map) and comparison.json (all results and
+     provenance), the static page index.html and one RDKit SVG drawing per
+     molecule in mol/ (atlas_page.py). The page and drawings are not committed:
+     the GitHub Pages workflow builds them.
 """
 
 import argparse
 import csv
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -44,17 +54,20 @@ from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
-from rdkit import Chem, RDLogger, __version__ as RDKIT_VERSION
-from rdkit.Chem import Descriptors, rdFingerprintGenerator
-from rdkit.Chem.Draw import rdMolDraw2D
-from rdkit.Chem.MolStandardize import rdMolStandardize
-from rdkit.Chem.Scaffolds import MurckoScaffold
+from rdkit import RDLogger, __version__ as RDKIT_VERSION
 
 from sparse_som import FrozenProjector, topology
 
 # the helper module next to this script, also under python -P or -I
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retrieval_metrics import kth_thresholds, recall_at_k  # noqa: E402
+import atlas_page  # noqa: E402
+import comparison as cmp  # noqa: E402
+import projections  # noqa: E402
+# the molecule catalogue shared with the exact search demo
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "molecular-common"))
+from molecules import (FP_BITS, FP_RADIUS, SPLIT_SEED, historical_split,  # noqa: E402
+                       load_and_standardize, render_mol_svg, sha256_file, sha256_text)
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -62,6 +75,8 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 TSV_PATH = HERE / "chembl37_phase3_small_molecules.tsv"
 METRICS_PATH = HERE / "metrics.json"
+COMPARISON_PATH = HERE / "comparison.json"
+PROJECTIONS = HERE / "projections.py"
 
 USER_AGENT = "sparse-som-molecular-atlas/1.0 (+https://github.com/yoch/sparse-som)"
 CHEMBL_BASE = "https://www.ebi.ac.uk/chembl/api/data"
@@ -73,10 +88,6 @@ CHEMBL_QUERY = (
 )
 
 # Hyperparameters
-FP_RADIUS = 2
-FP_BITS = 2048
-SPLIT_SEED = 42
-TRAIN_FRAC = 0.80
 GRID_H = 12
 GRID_W = 15
 N_UNITS = GRID_H * GRID_W
@@ -89,13 +100,15 @@ EXEMPLARS_PER_CELL = 3
 SHUFFLE_REPS = 50
 KS = (1, 5, 10)
 
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
+# Comparison protocol, fixed before looking at its results
+SOM_SEEDS = (42, 43, 44)          # native -S; 42 is the reference map (controls, page)
+UMAP_NEIGHBORS = (15, 50)         # with min_dist=0.1, Jaccard distance (projections.UMAP_FIXED)
+UMAP_SEEDS = (42, 43, 44)         # the page shows seed 42 of each n_neighbors
+RADII = (0, 1, 2, 3)              # SOM Chebyshev radii on the torus
+CURVE_BUDGETS = (1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1000, 1500, 2458)
+COORD_DECIMALS = 4                # coordinates are rounded once, before any evaluation
+DEFAULT_RADIUS = 1
+DEFAULT_MOLECULE = None           # first held-out query when None
 
 
 def fetch_chembl_tsv(out_path: Path) -> dict:
@@ -149,82 +162,6 @@ def fetch_chembl_tsv(out_path: Path) -> dict:
     }
 
 
-def load_and_standardize(tsv_path: Path):
-    """Standardize SMILES with RDKit, filter size, deduplicate by canonical SMILES."""
-    lfc = rdMolStandardize.LargestFragmentChooser()
-    uncharger = rdMolStandardize.Uncharger()
-    fgen = rdFingerprintGenerator.GetMorganGenerator(radius=FP_RADIUS, fpSize=FP_BITS)
-
-    raw_count = 0
-    parse_fail = 0
-    size_filtered = 0
-    dup_removed = 0
-    seen_smiles = {}
-    records = []
-
-    with open(tsv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f, delimiter="\t")
-        for row in reader:
-            raw_count += 1
-            cid = row["chembl_id"].strip()
-            name = row["pref_name"].strip()
-            phase = float(row["max_phase"]) if row["max_phase"] else 0.0
-            raw_smi = row["raw_smiles"].strip()
-
-            mol = Chem.MolFromSmiles(raw_smi)
-            if mol is None:
-                parse_fail += 1
-                continue
-            try:
-                mol = lfc.choose(mol)
-                mol = uncharger.uncharge(mol)
-                Chem.SanitizeMol(mol)
-            except Exception:
-                parse_fail += 1
-                continue
-
-            n_heavy = mol.GetNumHeavyAtoms()
-            mw = Descriptors.MolWt(mol)
-            if n_heavy < 6 or n_heavy > 80 or mw > 1000.0:
-                size_filtered += 1
-                continue
-
-            std_smi = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
-            if std_smi in seen_smiles:
-                dup_removed += 1
-                continue
-            seen_smiles[std_smi] = cid
-
-            fp = fgen.GetFingerprint(mol)
-            on_bits = list(fp.GetOnBits())
-            if not on_bits:
-                size_filtered += 1
-                continue
-
-            logp = Descriptors.MolLogP(mol)
-            scaf = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
-            records.append({
-                "chembl_id": cid,
-                "name": name or cid,
-                "max_phase": phase,
-                "smiles": std_smi,
-                "mw": round(float(mw), 1),
-                "logp": round(float(logp), 2),
-                "n_bits": len(on_bits),
-                "on_bits": on_bits,
-                "scaffold": scaf,
-            })
-
-    stats = {
-        "raw_count": raw_count,
-        "parse_fail": parse_fail,
-        "size_filtered": size_filtered,
-        "duplicates_removed": dup_removed,
-        "kept_unique": len(records),
-    }
-    return records, stats
-
-
 def records_to_csr(records, indices):
     indptr = [0]
     cols = []
@@ -259,13 +196,14 @@ def read_binary_codebook(path: Path) -> np.ndarray:
 
 
 def ensure_bsom_binary() -> Path:
+    """The native CLI of this checkout (make rebuilds it when its sources changed)."""
     bsom_bin = REPO_ROOT / "build" / "sparse-bsom"
-    if not bsom_bin.exists():
-        subprocess.run(["make", "-C", str(REPO_ROOT / "src"), "mk-bsom"], check=True)
+    subprocess.run(["make", "-s", "-C", str(REPO_ROOT / "src"), "mk-bsom"], check=True,
+                   stdout=subprocess.DEVNULL)
     return bsom_bin
 
 
-def train_bsom_cpu(X_ref: sp.csr_matrix, threads: int):
+def train_bsom_cpu(X_ref: sp.csr_matrix, threads: int, seed: int = SPLIT_SEED):
     """Train toroidal rectangular BSom on CPU via native sparse-bsom CLI (-n 8 -W -I -S)."""
     bsom_bin = ensure_bsom_binary()
     with tempfile.TemporaryDirectory() as td:
@@ -287,7 +225,7 @@ def train_bsom_cpu(X_ref: sp.csr_matrix, threads: int):
             "-n", "8",          # RECT topology
             "-W",               # toroidal wrap-around
             "-I",               # native data-based prototype initialization (#27/#34)
-            "-S", str(SPLIT_SEED),
+            "-S", str(seed),
             "-T", str(EPOCHS),
             "-r", str(R0),
             "-R", str(RN),
@@ -477,7 +415,8 @@ def run_kmeans_baseline(X_ref: sp.csr_matrix, init_centroids: np.ndarray, n_iter
 
 def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
                                 ref_bmus: np.ndarray, qry_bmus: np.ndarray,
-                                km_centroids: np.ndarray, H: int, W: int):
+                                km_centroids: np.ndarray, H: int, W: int,
+                                Z_ref: np.ndarray, Z_qry: np.ndarray):
     """Exact binary Tanimoto recall@k and candidate counts for held-out queries.
 
     recall@k is the fraction of the k nearest reference molecules (by exact
@@ -569,13 +508,8 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     km_res = {m: score(by_cells(km_members, lambda i, m=m: [int(c) for c in km_qry_order[i, :m]]))
               for m in (1, 2, 5)}
 
-    # 6. PCA-2D quantile 12x15 grid (not toroidal): winning cell + 8 neighbors
-    X_ref_d = X_ref.toarray().astype(np.float64)
-    mu = X_ref_d.mean(axis=0, keepdims=True)
-    Xc = X_ref_d - mu
-    _, _, vt = np.linalg.svd(Xc, full_matrices=False)
-    Z_ref = Xc @ vt[:2].T
-    Z_qry = (X_qry.toarray().astype(np.float64) - mu) @ vt[:2].T
+    # 6. PCA-2D quantile 12x15 grid (not toroidal): winning cell + 8 neighbors.
+    # Z_ref, Z_qry: the PCA-2D coordinates of the comparison (references only fit).
     q0 = np.quantile(Z_ref[:, 0], np.linspace(0, 1, H + 1))[1:-1]
     q1 = np.quantile(Z_ref[:, 1], np.linspace(0, 1, W + 1))[1:-1]
     pca_ref_u = np.searchsorted(q0, Z_ref[:, 0]) * W + np.searchsorted(q1, Z_ref[:, 1])
@@ -601,386 +535,68 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
         "kmeans_winning_cluster": km_res[1],
         "kmeans_top2_centroids": km_res[2],
         "kmeans_top5_centroids": km_res[5],
-        "pca2d_win_plus_8nbr": pca_nbr8,
+        "pca2d_quantile_grid_win_plus_8nbr": pca_nbr8,
     }
 
 
-def render_mol_svg(smiles: str, width: int = 210, height: int = 150) -> str:
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return ""
-    rdMolDraw2D.PrepareMolForDrawing(mol)
-    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
-    opts = drawer.drawOptions()
-    opts.clearBackground = False
-    opts.padding = 0.08
-    drawer.DrawMolecule(mol)
-    drawer.FinishDrawing()
-    svg = drawer.GetDrawingText()
-    # Strip XML header, verbose class attrs, and excess float precision for compact static demo
-    svg = re.sub(r"<\?xml[^>]*\?>\s*", "", svg)
-    svg = re.sub(r"<!--.*?-->", "", svg, flags=re.S)
-    svg = re.sub(r"\sclass='[^']*'", "", svg)
-    svg = re.sub(r"(\d+\.\d)\d+", r"\1", svg)
-    svg = re.sub(r"\s+", " ", svg).strip()
-    return svg
+def tanimoto(A: sp.csr_matrix, B: sp.csr_matrix) -> np.ndarray:
+    """Exact binary Tanimoto similarity of the rows of A against the rows of B."""
+    a = np.asarray(A.sum(axis=1)).ravel().astype(np.float64)
+    b = np.asarray(B.sum(axis=1)).ravel().astype(np.float64)
+    inter = A.dot(B.T).toarray().astype(np.float64)
+    union = a[:, None] + b[None, :] - inter
+    return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
 
 
-def build_html(atlas_payload: dict) -> str:
-    data_json = json.dumps(atlas_payload, separators=(",", ":"))
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sparse-som · Molecular Fingerprint Atlas (ChEMBL_37)</title>
-<style>
-  :root {{
-    --bg: #f7f8fa; --surface: #ffffff; --border: #e2e6ee; --text: #1c2430;
-    --muted: #5a6577; --accent: #2563eb; --accent-soft: #dbeafe; --nbr: #f59e0b;
-    --empty-bg: repeating-linear-gradient(45deg, #f1f3f7, #f1f3f7 5px, #e5e9f0 5px, #e5e9f0 10px);
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-         background: var(--bg); color: var(--text); line-height: 1.45; }}
-  header {{ background: var(--surface); border-bottom: 1px solid var(--border); padding: 18px 24px; }}
-  header h1 {{ margin: 0 0 6px; font-size: 1.35rem; }}
-  header p {{ margin: 0; color: var(--muted); font-size: 0.92rem; max-width: 980px; }}
-  .badges {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }}
-  .badge {{ background: #eef2ff; color: #1e40af; padding: 3px 9px; border-radius: 999px;
-            font-size: 0.78rem; font-weight: 600; }}
-  main {{ display: grid; grid-template-columns: minmax(340px, 560px) 1fr; gap: 20px;
-          max-width: 1400px; margin: 20px auto; padding: 0 20px 32px; }}
-  @media (max-width: 960px) {{ main {{ grid-template-columns: 1fr; }} }}
-  .card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-           padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }}
-  .toolbar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }}
-  .toolbar label {{ font-size: 0.82rem; color: var(--muted); font-weight: 600; }}
-  .toolbar select, .toolbar input {{
-    padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
-    font-size: 0.85rem; background: #fff; color: var(--text);
-  }}
-  .toolbar input {{ flex: 1; min-width: 160px; }}
-  .grid {{ display: grid; gap: 3px; width: 100%; aspect-ratio: 15 / 12; user-select: none; }}
-  .cell {{ border-radius: 4px; border: 1px solid rgba(0,0,0,0.08); cursor: pointer;
-           display: flex; align-items: center; justify-content: center;
-           font-size: 0.7rem; font-weight: 600; transition: transform 0.08s; position: relative; }}
-  .cell:hover {{ transform: scale(1.08); z-index: 3; }}
-  .cell.empty {{ background: var(--empty-bg) !important; color: #8c96a8; border-style: dashed; }}
-  .cell.selected {{ outline: 2.5px solid #111827; z-index: 4; transform: scale(1.06); }}
-  .cell.neighbor {{ outline: 2px solid var(--nbr); z-index: 2; }}
-  .legend {{ display: flex; justify-content: space-between; align-items: center;
-             margin-top: 10px; font-size: 0.78rem; color: var(--muted); }}
-  .legend-bar {{ flex: 1; height: 8px; margin: 0 10px; border-radius: 4px;
-                 background: linear-gradient(90deg, #eff6ff, #60a5fa, #1d4ed8); }}
-  .cell-header {{ display: flex; justify-content: space-between; align-items: flex-start;
-                  gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
-                  padding-bottom: 12px; margin-bottom: 12px; }}
-  .cell-header h2 {{ margin: 0; font-size: 1.15rem; }}
-  .cell-meta {{ font-size: 0.83rem; color: var(--muted); margin-top: 3px; }}
-  .nav-pad {{ display: grid; grid-template-columns: repeat(3, 30px); gap: 3px; }}
-  .nav-btn {{ width: 30px; height: 28px; border: 1px solid var(--border); border-radius: 5px;
-              background: #fff; cursor: pointer; font-size: 0.8rem; color: var(--text); }}
-  .nav-btn:hover:not(:disabled) {{ background: var(--accent-soft); border-color: var(--accent); }}
-  .nav-btn:disabled {{ opacity: 0.3; cursor: default; }}
-  .mol-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }}
-  .mol-card {{ border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: #fcfdff; }}
-  .mol-svg {{ display: flex; justify-content: center; align-items: center; min-height: 145px; }}
-  .mol-svg svg {{ max-width: 100%; height: auto; }}
-  .mol-name {{ font-weight: 600; font-size: 0.86rem; margin-top: 4px; white-space: nowrap;
-               overflow: hidden; text-overflow: ellipsis; }}
-  .mol-sub {{ font-size: 0.77rem; color: var(--muted); margin-top: 2px; }}
-  .mol-sub a {{ color: var(--accent); text-decoration: none; font-weight: 600; }}
-  .mol-sub a:hover {{ text-decoration: underline; }}
-  .nbr-strip {{ margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }}
-  .nbr-strip h3 {{ margin: 0 0 8px; font-size: 0.9rem; }}
-  .nbr-pills {{ display: flex; flex-wrap: wrap; gap: 6px; }}
-  .nbr-pill {{ border: 1px solid var(--border); background: #fff; border-radius: 6px;
-               padding: 5px 9px; font-size: 0.78rem; cursor: pointer; }}
-  .nbr-pill:hover {{ border-color: var(--nbr); background: #fffbeb; }}
-  .bench {{ max-width: 1400px; margin: 0 auto 36px; padding: 0 20px; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }}
-  th, td {{ text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--border); }}
-  th:first-child, td:first-child {{ text-align: left; }}
-  th {{ background: #f3f5f9; font-weight: 600; }}
-  .note {{ font-size: 0.81rem; color: var(--muted); margin-top: 8px; }}
-  .search-msg {{ font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; min-height: 1.1em; }}
-</style>
-</head>
-<body>
-<header>
-  <h1>Molecular Fingerprint Atlas — CPU-trained <code>sparse-som</code> (BSom)</h1>
-  <p id="subtitle"></p>
-  <div class="badges" id="badges"></div>
-</header>
+def bench_helpers():
+    """Provenance helpers shared with python/examples/news20_neighborhood_benchmark.py."""
+    path = REPO_ROOT / "python" / "examples" / "news20_neighborhood_benchmark.py"
+    spec = importlib.util.spec_from_file_location("_news20_benchmark", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
-<main>
-  <section class="card">
-    <div class="toolbar">
-      <label for="colorMode">Color:</label>
-      <select id="colorMode">
-        <option value="count">Occupancy (compounds)</option>
-        <option value="umat">U-matrix (Euclidean neighbor dist)</option>
-        <option value="phase">Mean max clinical phase</option>
-        <option value="mw">Mean molecular weight</option>
-      </select>
-      <input id="searchBox" type="search" placeholder="Search drug name or CHEMBL ID…">
-    </div>
-    <div class="search-msg" id="searchMsg"></div>
-    <div class="grid" id="somGrid"></div>
-    <div class="legend">
-      <span id="legMin">0</span>
-      <div class="legend-bar"></div>
-      <span id="legMax">max</span>
-      <span style="margin-left:12px;">⬜ dashed = empty cell · 🟨 border = neighbors</span>
-    </div>
-  </section>
 
-  <section class="card" id="detailPane"></section>
-</main>
+THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS")
 
-<section class="bench">
-  <div class="card">
-    <h2 style="margin:0 0 6px;font-size:1.1rem;">Held-Out Exact Binary Tanimoto Retrieval Evaluation</h2>
-    <p class="note" id="metricSummary"></p>
-    <div style="overflow-x:auto;">
-      <table id="benchTable"></table>
-    </div>
-    <p class="note" id="provenance"></p>
-  </div>
-</section>
 
-<script>
-const ATLAS = {data_json};
-const H = ATLAS.grid.height, W = ATLAS.grid.width;
-const ESC = {{"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}};
-function esc(s) {{ return String(s).replace(/[&<>"']/g, ch => ESC[ch]); }}
-let selected = ATLAS.cells.findIndex(c => c.count > 0);
-if (selected < 0) selected = 0;
+def run_worker(method: str, inp: Path, out: Path, threads: int, **kw):
+    """One projections.py worker in a fresh process: its cost record and arrays."""
+    env = os.environ.copy()
+    env.update({v: str(threads) for v in THREAD_ENV})
+    cmd = [sys.executable, str(PROJECTIONS), "worker", method, str(inp), str(out)]
+    for k, v in kw.items():
+        cmd += [f"--{k.replace('_', '-')}", str(v)]
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, proc.stdout, proc.stderr)
+    cost = json.loads(proc.stdout.strip().splitlines()[-1])
+    with np.load(out) as d:
+        return cost, {k: d[k] for k in d.files}
 
-function cellColor(val, minV, maxV) {{
-  const t = maxV > minV ? Math.max(0, Math.min(1, (val - minV) / (maxV - minV))) : 0.5;
-  const r = Math.round(239 + t * (29 - 239));
-  const g = Math.round(246 + t * (78 - 246));
-  const b = Math.round(255 + t * (216 - 255));
-  return `rgb(${{r}},${{g}},${{b}})`;
-}}
 
-function textColor(val, minV, maxV) {{
-  const t = maxV > minV ? (val - minV) / (maxV - minV) : 0;
-  return t > 0.55 ? "#ffffff" : "#1c2430";
-}}
+def spread(values) -> dict:
+    v = np.asarray(values, dtype=np.float64)
+    return {"mean": round(float(v.mean()), 2), "min": round(float(v.min()), 2), "max": round(float(v.max()), 2)}
 
-function getNeighbors(idx) {{
-  const y = Math.floor(idx / W), x = idx % W;
-  const res = [];
-  for (let dy = -1; dy <= 1; dy++) {{
-    for (let dx = -1; dx <= 1; dx++) {{
-      if (dy === 0 && dx === 0) continue;
-      const ny = (y + dy + H) % H, nx = (x + dx + W) % W;
-      res.push(ny * W + nx);
-    }}
-  }}
-  return res;
-}}
 
-function renderHeader() {{
-  const m = ATLAS.meta;
-  document.getElementById("subtitle").textContent =
-    `Interactive ${{H}}×${{W}} toroidal rectangular BSom (wrap-around edges) trained on CPU on ${{m.n_reference}} standardized ${{m.chembl_db_version}} small molecules (max phase ≥ 3, 2048-bit Morgan radius-2 fingerprints). Click any cell to inspect exemplar structures and browse neighboring chemical space.`;
-  const badges = [
-    `Topology: Toroidal RECT (wrap-around)`,
-    `Training metric: Euclidean (BSom)`,
-    `Eval metric: Exact binary Tanimoto`,
-    `CPU train: ${{m.train_time_s}}s (${{m.epochs}} epochs, ${{m.threads}} threads)`,
-    `sparse-bsom peak RSS: ${{m.peak_rss_mb === null ? "n/a" : m.peak_rss_mb + " MiB"}}`,
-    `Occupied: ${{m.occupied_cells}}/${{H * W}} cells`,
-    `RDKit ${{m.rdkit_version}}`,
-  ];
-  document.getElementById("badges").innerHTML = badges.map(b => `<span class="badge">${{b}}</span>`).join("");
-}}
-
-function renderGrid() {{
-  const mode = document.getElementById("colorMode").value;
-  const grid = document.getElementById("somGrid");
-  grid.style.gridTemplateColumns = `repeat(${{W}}, 1fr)`;
-  const vals = ATLAS.cells.map(c => c.count === 0 && mode !== "umat" ? null : c[mode]);
-  const valid = vals.filter(v => v !== null);
-  const minV = Math.min(...valid), maxV = Math.max(...valid);
-  document.getElementById("legMin").textContent = mode === "count" ? minV : minV.toFixed(1);
-  document.getElementById("legMax").textContent = mode === "count" ? maxV : maxV.toFixed(1);
-
-  const nbrSet = new Set(getNeighbors(selected));
-  grid.innerHTML = "";
-  ATLAS.cells.forEach((c, idx) => {{
-    const div = document.createElement("div");
-    div.className = "cell" + (c.count === 0 ? " empty" : "") +
-      (idx === selected ? " selected" : "") + (nbrSet.has(idx) ? " neighbor" : "");
-    if (c.count > 0 || mode === "umat") {{
-      div.style.background = cellColor(c[mode], minV, maxV);
-      div.style.color = textColor(c[mode], minV, maxV);
-    }}
-    div.textContent = c.count > 0 ? c.count : "";
-    div.title = `Cell (${{c.y}}, ${{c.x}}) — ${{c.count}} compounds, U-mat ${{c.umat.toFixed(2)}}`;
-    div.onclick = () => {{ selected = idx; renderGrid(); renderDetail(); }};
-    grid.appendChild(div);
-  }});
-}}
-
-function renderDetail() {{
-  const c = ATLAS.cells[selected];
-  const pane = document.getElementById("detailPane");
-  const y = c.y, x = c.x;
-  const dirs = [
-    [-1,-1,"↖"],[-1,0,"↑"],[-1,1,"↗"],
-    [ 0,-1,"←"],[ 0,0,"●"],[ 0,1,"→"],
-    [ 1,-1,"↙"],[ 1,0,"↓"],[ 1,1,"↘"],
-  ];
-  const navHtml = dirs.map(([dy, dx, sym]) => {{
-    const ny = (y + dy + H) % H, nx = (x + dx + W) % W;
-    const ok = !(dy === 0 && dx === 0);
-    const wrapped = ok && (y + dy < 0 || y + dy >= H || x + dx < 0 || x + dx >= W);
-    const tip = ok ? `Go to (${{ny}}, ${{nx}})${{wrapped ? " [wraps around torus]" : ""}}` : "";
-    return `<button class="nav-btn" ${{ok ? `onclick="selectCell(${{ny * W + nx}})"` : "disabled"}} title="${{tip}}">${{sym}}</button>`;
-  }}).join("");
-
-  let bodyHtml = "";
-  if (c.count === 0) {{
-    bodyHtml = `<p class="note"><strong>Empty cell.</strong> No reference compound won this unit after training (its prototype still smoothly interpolates surrounding cells via the Gaussian neighborhood).</p>`;
-  }} else {{
-    const mols = c.exemplars.map(ex => `
-      <div class="mol-card">
-        <div class="mol-svg">${{ex.svg}}</div>
-        <div class="mol-name" title="${{esc(ex.name)}}">${{esc(ex.name)}}</div>
-        <div class="mol-sub">
-          <a href="https://www.ebi.ac.uk/chembl/compound_report_card/${{encodeURIComponent(ex.id)}}/" target="_blank" rel="noopener">${{esc(ex.id)}}</a>
-          · Phase ${{ex.phase}} · MW ${{ex.mw}} · LogP ${{ex.logp}}
-        </div>
-        <div class="mol-sub">Euclidean dist to prototype: ${{ex.dist.toFixed(2)}} (${{ex.n_bits}} bits)</div>
-      </div>
-    `).join("");
-    bodyHtml = `
-      <p class="note" style="margin-top:0;">Showing up to ${{c.exemplars.length}} exemplar(s) out of <strong>${{c.count}}</strong> reference compounds assigned to this cell, chosen as the <strong>closest molecules to the cell prototype in Euclidean distance</strong>.</p>
-      <div class="mol-grid">${{mols}}</div>
-    `;
-  }}
-
-  const nbrPills = getNeighbors(selected).map(ni => {{
-    const nc = ATLAS.cells[ni];
-    const exName = nc.exemplars.length ? nc.exemplars[0].name : "empty";
-    return `<button class="nbr-pill" onclick="selectCell(${{ni}})">(${{nc.y}},${{nc.x}}) · ${{nc.count}} mols · ${{esc(exName)}}</button>`;
-  }}).join("");
-
-  pane.innerHTML = `
-    <div class="cell-header">
-      <div>
-        <h2>Cell (${{y}}, ${{x}}) ${{c.count === 0 ? "· Empty" : `· ${{c.count}} compounds`}}</h2>
-        <div class="cell-meta">U-matrix: ${{c.umat.toFixed(3)}} · Mean MW: ${{c.count ? c.mw.toFixed(1) : "—"}} · Mean Phase: ${{c.count ? c.phase.toFixed(2) : "—"}}</div>
-      </div>
-      <div class="nav-pad">${{navHtml}}</div>
-    </div>
-    ${{bodyHtml}}
-    <div class="nbr-strip">
-      <h3>Surrounding cells (click to navigate)</h3>
-      <div class="nbr-pills">${{nbrPills}}</div>
-    </div>
-  `;
-}}
-
-window.selectCell = function(idx) {{
-  selected = idx;
-  renderGrid();
-  renderDetail();
-}};
-
-function renderBenchmark() {{
-  const ev = ATLAS.evaluation;
-  const m = ATLAS.meta;
-  document.getElementById("metricSummary").innerHTML =
-    `Evaluated on <strong>${{ev.n_queries}}</strong> held-out query molecules against <strong>${{ev.n_reference}}</strong> reference molecules. ` +
-    `Training metric: <strong>Euclidean distance</strong> on 2048-bit Morgan fingerprints (radius 2). ` +
-    `Evaluation metric: <strong>exact binary Tanimoto similarity</strong> (mean true top-1 Tanimoto = ${{ev.mean_true_top1_tanimoto}}). ` +
-    `Held-out QE = ${{m.heldout_qe}}, toroidal held-out TE = ${{m.heldout_te}}. ` +
-    `Mean occupancy of the cells on the first/last rows and columns of the array vs the others = ${{m.diagnostics.border_mean_occupancy}} / ${{m.diagnostics.interior_mean_occupancy}} mols/cell (a control: the torus has no edge); ` +
-    `intra-cell Tanimoto = ${{m.diagnostics.intra_cell_mean_tanimoto}} vs global ${{m.diagnostics.global_mean_tanimoto}}; ` +
-    `Murcko scaffold +1-ring co-location = ${{m.diagnostics.murcko_ring1_pct}}%. ` +
-    `Recall@k: fraction of the k nearest reference molecules (exact Tanimoto) among the candidates; the molecules tied with the k-th one share the places left by the strictly more similar ones.`;
-
-  const rows = [
-    ["Toroidal BSom — winning cell alone", ev.bsom_winning_cell],
-    ["Toroidal BSom — winning + 4 orthogonal neighbors", ev.bsom_win_plus_4nbr],
-    ["Toroidal BSom — winning + 8 Moore neighbors", ev.bsom_win_plus_8nbr],
-    ["Shuffled grid — winning + 4 neighbors (50× avg)", ev.shuffled_win_plus_4nbr],
-    ["Shuffled grid — winning + 8 neighbors (50× avg)", ev.shuffled_win_plus_8nbr],
-    ["K-means (K=180) — winning cluster", ev.kmeans_winning_cluster],
-    ["K-means (K=180) — 2 nearest centroids", ev.kmeans_top2_centroids],
-    ["K-means (K=180) — 5 nearest centroids (larger budget)", ev.kmeans_top5_centroids],
-    ["PCA-2D quantile grid (12×15) — winning + 8 neighbors", ev.pca2d_win_plus_8nbr],
-  ];
-  document.getElementById("benchTable").innerHTML = `
-    <thead><tr>
-      <th>Retrieval strategy</th><th>Mean cands</th><th>Median cands</th><th>% of library</th>
-      <th>Recall@1</th><th>Recall@5</th><th>Recall@10</th>
-    </tr></thead>
-    <tbody>${{rows.map(([label, r]) => `
-      <tr>
-        <td>${{label}}</td>
-        <td>${{r.mean_candidates}}</td>
-        <td>${{r.median_candidates}}</td>
-        <td>${{r.cand_frac_pct}}%</td>
-        <td><strong>${{r["recall@1"]}}%</strong></td>
-        <td>${{r["recall@5"]}}%</td>
-        <td>${{r["recall@10"]}}%</td>
-      </tr>`).join("")}}
-    </tbody>
-  `;
-  document.getElementById("provenance").innerHTML =
-    `Source: <strong>${{m.chembl_db_version}}</strong> (released ${{m.chembl_release_date}}, CC BY-SA 3.0), small molecules with max_phase ≥ 3. ` +
-    `TSV SHA-256: <code>${{m.tsv_sha256.slice(0, 16)}}…</code>. ` +
-    `Init: ${{m.init_method}} (seed ${{m.seed}}). Timings measured on ${{esc(m.machine)}}. ` +
-    `Regenerate with <code>python3 demo/molecular-atlas/build_atlas.py</code>. ` +
-    `The molecule data and drawings are derived from ChEMBL (EMBL-EBI) and licensed under ` +
-    `<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>; sparse-som is licensed under the GPLv3.`;
-}}
-
-document.getElementById("colorMode").addEventListener("change", renderGrid);
-document.getElementById("searchBox").addEventListener("input", (e) => {{
-  const q = e.target.value.trim().toLowerCase();
-  const msg = document.getElementById("searchMsg");
-  if (!q) {{ msg.textContent = ""; return; }}
-  // exact ID or name first, then prefixes, then substrings
-  const idx = ATLAS.search_index;
-  const pick = f => idx.filter(it => f(it[0].toLowerCase()) || f(it[1].toLowerCase()));
-  let hits = pick(t => t === q);
-  if (!hits.length) hits = pick(t => t.startsWith(q));
-  if (!hits.length) hits = pick(t => t.includes(q));
-  const hit = hits[0];
-  if (hit) {{
-    msg.textContent = `Found ${{hit[1]}} (${{hit[0]}}) in cell (${{Math.floor(hit[2]/W)}}, ${{hit[2]%W}})` +
-      (hits.length > 1 ? ` (first of ${{hits.length}} matches)` : "");
-    selectCell(hit[2]);
-  }} else {{
-    msg.textContent = "No matching reference compound found.";
-  }}
-}});
-
-renderHeader();
-renderGrid();
-renderDetail();
-renderBenchmark();
-</script>
-</body>
-</html>
-"""
+def fmt_spread(values, unit="s", digits=2) -> str:
+    v = np.asarray(values, dtype=np.float64)
+    if len(v) == 1 or v.min() == v.max():
+        return f"{v.mean():.{digits}f} {unit}"
+    return f"{v.mean():.{digits}f} {unit} [{v.min():.{digits}f}–{v.max():.{digits}f}]"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build CPU-trained sparse-som molecular atlas (#12)")
+    parser = argparse.ArgumentParser(description="Build the sparse-som molecular atlas and its SOM/PCA/UMAP comparison")
     parser.add_argument("--fetch", action="store_true", help="Re-download ChEMBL subset from EBI REST API")
-    parser.add_argument("--threads", type=int, default=os.cpu_count() or 2, help="OpenMP threads for BSom")
-    parser.add_argument("--out", type=Path, default=HERE, help="directory of the generated index.html")
+    parser.add_argument("--threads", type=int, default=os.cpu_count() or 2,
+                        help="threads of the native BSom (OpenMP) and of the projection workers (BLAS, numba)")
+    parser.add_argument("--out", type=Path, default=HERE, help="directory of the generated index.html and mol/")
     args = parser.parse_args()
     html_path = args.out / "index.html"
+    bench = bench_helpers()
+    t_build = time.perf_counter()
 
     chembl_meta = {"chembl_db_version": "ChEMBL_37", "chembl_release_date": "2026-05-01"}
     if args.fetch or not TSV_PATH.exists():
@@ -995,11 +611,8 @@ def main():
     print(f"Standardization: {std_stats}", flush=True)
 
     # Deterministic 80/20 split after deduplication
-    rng = np.random.default_rng(SPLIT_SEED)
-    perm = rng.permutation(len(records))
-    n_ref = int(round(len(records) * TRAIN_FRAC))
-    ref_idx = perm[:n_ref]
-    qry_idx = perm[n_ref:]
+    ref_idx, qry_idx, rng = historical_split(len(records))
+    n_ref = len(ref_idx)
 
     X_ref = records_to_csr(records, ref_idx)
     X_qry = records_to_csr(records, qry_idx)
@@ -1008,61 +621,282 @@ def main():
     init_rows = rng.choice(n_ref, size=N_UNITS, replace=False)
     km_init = X_ref[init_rows].toarray().astype(np.float32)
 
-    print(f"Training {GRID_H}x{GRID_W} toroidal rectangular BSom on CPU ({args.threads} threads, {EPOCHS} epochs)...", flush=True)
-    cb, train_s, wall_s, peak_rss_mb = train_bsom_cpu(X_ref, args.threads)
-    rss = f"{peak_rss_mb:.1f} MiB" if peak_rss_mb is not None else "n/a"
-    print(f"BSom trained in {train_s:.3f}s (wall {wall_s:.3f}s, sparse-bsom peak RSS {rss})", flush=True)
+    # ---- SOMs, one per seed; the first is the reference map ----
+    soms = []
+    for seed in SOM_SEEDS:
+        print(f"Training {GRID_H}x{GRID_W} toroidal BSom, seed {seed} ({args.threads} threads, {EPOCHS} epochs)...", flush=True)
+        cb, train_s, wall_s, peak_rss_mb = train_bsom_cpu(X_ref, args.threads, seed)
+        proj = FrozenProjector(cb, topol=topology.RECT, toroidal=TOROIDAL)
+        ref_bmus, ref_dsts, ref_qe, ref_te = project(proj, X_ref, cb)
+        qry_bmus, qry_dsts, qry_qe, qry_te = project(proj, X_qry, cb)
+        rss = f"{peak_rss_mb:.1f} MiB" if peak_rss_mb is not None else "n/a"
+        print(f"  trained in {train_s:.3f}s (wall {wall_s:.3f}s, sparse-bsom peak RSS {rss})", flush=True)
+        soms.append({"seed": seed, "cb": cb, "ref_units": ref_bmus, "qry_units": qry_bmus, "ref_dsts": ref_dsts,
+                     "qry_dsts": qry_dsts,
+                     "train_s": train_s, "wall_s": wall_s, "peak_rss_mb": peak_rss_mb,
+                     "ref_qe": ref_qe, "ref_te": ref_te, "qry_qe": qry_qe, "qry_te": qry_te,
+                     "occupied": int(len(np.unique(ref_bmus)))})
+    som0 = soms[0]
 
-    proj = FrozenProjector(cb, topol=topology.RECT, toroidal=TOROIDAL)
-    ref_bmus, ref_dsts, ref_qe, ref_te = project(proj, X_ref, cb)
-    qry_bmus, qry_dsts, qry_qe, qry_te = project(proj, X_qry, cb)
-    umat = compute_umatrix_rect(cb, toroidal=TOROIDAL)
-    diagnostics = compute_topology_diagnostics(X_ref, ref_bmus, records, ref_idx, GRID_H, GRID_W, toroidal=TOROIDAL)
-    occ_cells = int(len(np.unique(ref_bmus)))
+    # ---- projections, each in its own process (references only fit) ----
+    proj_runs = []
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        inp = td / "fingerprints.npz"
+        projections.save_inputs(inp, X_ref, X_qry)
+        for s in soms:
+            som_in = td / f"som{s['seed']}.npz"
+            projections.save_inputs(som_in, X_ref, X_qry, codebook=s["cb"])
+            cost, arr = run_worker("som", som_in, td / "out.npz", args.threads)
+            if not np.array_equal(arr["qry_units"], s["qry_units"]):
+                raise RuntimeError("the SOM worker and the build disagree on the query BMUs")
+            s["query_cost"] = cost
+        print("Fitting PCA-2D on the references...", flush=True)
+        cost, arr = run_worker("pca", inp, td / "out.npz", args.threads)
+        proj_runs.append({"key": "pca", "config": "PCA-2D", "n_neighbors": None, "seed": None, "cost": cost,
+                          "Z_ref": np.round(arr["Z_ref"], COORD_DECIMALS), "Z_qry": np.round(arr["Z_qry"], COORD_DECIMALS)})
+        for nn in UMAP_NEIGHBORS:
+            for seed in UMAP_SEEDS:
+                print(f"Fitting UMAP-2D (Jaccard, n_neighbors={nn}, seed {seed}) on the references...", flush=True)
+                cost, arr = run_worker("umap", inp, td / "out.npz", args.threads, n_neighbors=nn, seed=seed)
+                print(f"  fit {cost['fit_s']}s, transform {cost['transform_s']}s, warm-up {cost['warmup_s']}s, "
+                      f"peak RSS {cost['peak_rss_mib']} MiB", flush=True)
+                proj_runs.append({"key": f"umap{nn}", "config": f"UMAP-2D n_neighbors={nn}", "n_neighbors": nn,
+                                  "seed": seed, "cost": cost,
+                                  "Z_ref": np.round(arr["Z_ref"], COORD_DECIMALS),
+                                  "Z_qry": np.round(arr["Z_qry"], COORD_DECIMALS)})
+    pca = proj_runs[0]
 
-    print("Running K-means baseline and exact binary Tanimoto retrieval evaluation...", flush=True)
+    # ---- reference map: diagnostics and historical controls ----
+    umat = compute_umatrix_rect(som0["cb"], toroidal=TOROIDAL)
+    diagnostics = compute_topology_diagnostics(X_ref, som0["ref_units"], records, ref_idx, GRID_H, GRID_W, toroidal=TOROIDAL)
+    print("Running K-means baseline and the controls of the reference map...", flush=True)
     km_centroids = run_kmeans_baseline(X_ref, km_init, n_iter=EPOCHS)
-    eval_res = evaluate_tanimoto_retrieval(X_ref, X_qry, ref_bmus, qry_bmus, km_centroids, GRID_H, GRID_W)
+    eval_res = evaluate_tanimoto_retrieval(X_ref, X_qry, som0["ref_units"], som0["qry_units"], km_centroids,
+                                           GRID_H, GRID_W, pca["Z_ref"], pca["Z_qry"])
 
-    print("Rendering RDKit 2D SVGs for cell exemplars...", flush=True)
-    cells_payload = []
-    search_index = []
-    for u in range(N_UNITS):
-        y, x = divmod(u, GRID_W)
-        members = np.where(ref_bmus == u)[0]
-        count = int(len(members))
-        exemplars = []
-        mean_mw = 0.0
-        mean_phase = 0.0
-        if count > 0:
-            member_dists = ref_dsts[members]
-            order = np.argsort(member_dists)
-            mean_mw = float(np.mean([records[ref_idx[m]]["mw"] for m in members]))
-            mean_phase = float(np.mean([records[ref_idx[m]]["max_phase"] for m in members]))
-            for m_pos in order[:EXEMPLARS_PER_CELL]:
-                m = int(members[m_pos])
-                rec = records[ref_idx[m]]
-                exemplars.append({
-                    "id": rec["chembl_id"],
-                    "name": rec["name"],
-                    "phase": rec["max_phase"],
-                    "mw": rec["mw"],
-                    "logp": rec["logp"],
-                    "n_bits": rec["n_bits"],
-                    "dist": round(float(ref_dsts[m]), 3),
-                    "svg": render_mol_svg(rec["smiles"]),
-                })
-            for m in members:
-                rec = records[ref_idx[int(m)]]
-                search_index.append([rec["chembl_id"], rec["name"], u])
+    # ---- budget-matched comparison on the held-out queries ----
+    print("Budget-matched comparison...", flush=True)
+    tani_q = tanimoto(X_qry, X_ref)
+    ret = cmp.Retrieval(tani_q, KS)
+    som_eval = {s["seed"]: cmp.evaluate_som(ret, s["ref_units"], s["qry_units"], RADII, GRID_H, GRID_W) for s in soms}
+    budgets = {(seed, r): som_eval[seed][r]["counts"] for seed in SOM_SEEDS for r in RADII}
+    for run in proj_runs:
+        orders = cmp.projection_orders(run["Z_ref"], run["Z_qry"])
+        run["eval"] = cmp.evaluate_budgets(ret, orders, budgets)
+        run["curve"] = cmp.fixed_budget_curve(ret, orders, CURVE_BUDGETS)
 
-        cells_payload.append({
-            "y": y, "x": x, "count": count,
-            "umat": round(float(umat[y, x]), 4),
-            "mw": round(mean_mw, 1),
-            "phase": round(mean_phase, 2),
-            "exemplars": exemplars,
+    per_run, table = [], []
+    groups = [("som", "SOM 12×15 torus", None)] + [(k, c, None) for k, c in
+                                                     dict.fromkeys((r["key"], r["config"]) for r in proj_runs)]
+    for r in RADII:
+        pooled = np.concatenate([som_eval[s][r]["counts"] for s in SOM_SEEDS])
+        for key, label, _ in groups:
+            if key == "som":
+                runs = {s: [cmp.recall_summary(som_eval[s][r]["hits"], som_eval[s][r]["counts"])] for s in SOM_SEEDS}
+                for s in SOM_SEEDS:
+                    per_run.append({"view": key, "seed": s, "som_seed": s, "radius": r, **runs[s][0]})
+                desc = f"{len(SOM_SEEDS)} SOM seeds"
+            else:
+                runs = {}
+                for run in (x for x in proj_runs if x["key"] == key):
+                    runs[run["seed"]] = []
+                    for s in SOM_SEEDS:
+                        e = run["eval"][(s, r)]
+                        summ = cmp.recall_summary(e["hits"], e["counts"])
+                        runs[run["seed"]].append(summ)
+                        per_run.append({"view": key, "seed": run["seed"], "som_seed": s, "radius": r, **summ})
+                desc = (f"budgets of {len(SOM_SEEDS)} SOM seeds" if key == "pca"
+                        else f"{len(UMAP_SEEDS)} UMAP seeds × budgets of {len(SOM_SEEDS)} SOM seeds")
+            row = {"radius": r, "view": key, "label": label, "runs": desc,
+                   "candidates": cmp.count_stats(pooled)}
+            for k in KS:
+                # one value per seed of the view (mean over the SOM budget vectors), then their spread
+                vals = [np.mean([x[f"recall@{k}"] for x in lst]) for lst in runs.values()]
+                if key == "pca":
+                    vals = [x[f"recall@{k}"] for x in runs[None]]
+                row[f"recall@{k}"] = spread(vals)
+            table.append(row)
+
+    # paired per-query comparison with the reference SOM, displayed runs (seed 42)
+    paired = []
+    shown = {"pca": pca, **{f"umap{nn}": next(x for x in proj_runs if x["key"] == f"umap{nn}" and x["seed"] == UMAP_SEEDS[0])
+                            for nn in UMAP_NEIGHBORS}}
+    for r in RADII:
+        for key, run in shown.items():
+            for k in KS:
+                a = run["eval"][(som0["seed"], r)]["hits"][k]
+                b = som_eval[som0["seed"]][r]["hits"][k]
+                paired.append({"radius": r, "view": key, "k": k, "view_better": int(np.sum(a > b)),
+                               "equal": int(np.sum(a == b)), "som_better": int(np.sum(a < b))})
+
+    # ---- page data ----
+    print("Rendering RDKit 2D SVGs and the page...", flush=True)
+    order = np.concatenate([ref_idx, qry_idx])
+    mols = {"id": [], "name": [], "phase": [], "mw": [], "logp": [], "tpsa": [], "hbd": [], "hba": [], "n_bits": [], "query": [],
+            "merged_ids": [], "merged_names": [],
+            # Euclidean distance of each fingerprint to the prototype of its cell (reference map)
+            "proto_dist": [round(float(d), 3) for d in np.concatenate([som0["ref_dsts"], som0["qry_dsts"]])]}
+    for pos, ridx in enumerate(order):
+        rec = records[int(ridx)]
+        mols["id"].append(rec["chembl_id"])
+        mols["name"].append(rec["name"])
+        mols["phase"].append(int(rec["max_phase"]) if float(rec["max_phase"]).is_integer() else rec["max_phase"])
+        mols["mw"].append(rec["mw"])
+        mols["logp"].append(rec["logp"])
+        for key in ("tpsa", "hbd", "hba", "merged_ids", "merged_names"):
+            mols[key].append(rec[key])
+        mols["n_bits"].append(rec["n_bits"])
+        mols["query"].append(int(pos >= n_ref))
+    nbrs = (atlas_page.neighbor_lists(tanimoto(X_ref, X_ref), KS, exclude_diagonal=True)
+            + atlas_page.neighbor_lists(tani_q, KS))
+    views = [{"key": "som", "label": f"SOM {GRID_H}×{GRID_W} torus (seed {som0['seed']})", "short": "SOM"}]
+    for key, run in shown.items():
+        xy = np.concatenate([run["Z_ref"], run["Z_qry"]]).ravel()
+        label = "PCA-2D" if key == "pca" else f"UMAP-2D, n_neighbors={run['n_neighbors']} (seed {run['seed']})"
+        short = "PCA" if key == "pca" else f"UMAP {run['n_neighbors']}"
+        views.append({"key": key, "label": label, "short": short, "xy": [float(v) for v in xy]})
+    check = {"som": {str(r): [som_eval[som0["seed"]][r]["hits"][k].tolist() for k in KS] for r in RADII}}
+    for key, run in shown.items():
+        check[key] = {str(r): [run["eval"][(som0["seed"], r)]["hits"][k].tolist() for k in KS] for r in RADII}
+
+    mw_all = np.array(mols["mw"])
+    def pct_scale(values, step):
+        values = np.asarray(values, dtype=float)
+        return [float(np.floor(np.percentile(values, 2) / step) * step), float(np.ceil(np.percentile(values, 98) / step) * step)]
+    mw_scale = [float(np.floor(np.percentile(mw_all, 2) / 50) * 50), float(np.ceil(np.percentile(mw_all, 98) / 50) * 50)]
+    colors = {"som": "#257de0", "pca": "#f47230", "umap15": "#00b894", "umap50": "#f2a600"}
+    curve_series = [{"label": f"SOM, radius 0–{RADII[-1]}", "color": colors["som"], "line": True, "marker": True,
+                     "points": [{"x_pct": 100.0 * float(np.mean([np.mean(som_eval[s][r]["counts"]) for s in SOM_SEEDS])) / n_ref,
+                                 "label": f"r={r}",
+                                 **{f"recall@{k}": float(np.mean([100.0 * np.mean(som_eval[s][r]["hits"][k]) / k for s in SOM_SEEDS]))
+                                    for k in KS}} for r in RADII]}]
+    for key in shown:
+        runs = [x for x in proj_runs if x["key"] == key]
+        pts = []
+        for bi, b in enumerate(CURVE_BUDGETS):
+            pts.append({"x_pct": 100.0 * b / n_ref, "label": f"{b} candidates",
+                        **{f"recall@{k}": float(np.mean([x["curve"][f"recall@{k}"][bi] for x in runs])) for k in KS}})
+        curve_series.append({"label": "PCA-2D" if key == "pca" else f"UMAP-2D n={key[4:]}", "color": colors[key],
+                             "line": True, "marker": False, "points": pts})
+    curve_series.append({"label": "K-means (1, 2, 5 clusters)", "color": "#6a4ce2", "line": False, "marker": True,
+                         "points": [{"x_pct": eval_res[f"kmeans_{n}"]["cand_frac_pct"], "label": lab,
+                                     **{f"recall@{k}": eval_res[f"kmeans_{n}"][f"recall@{k}"] for k in KS}}
+                                    for n, lab in (("winning_cluster", "1 cluster"), ("top2_centroids", "2 clusters"),
+                                                   ("top5_centroids", "5 clusters"))]})
+    curve_series.append({"label": "Shuffled SOM grid, r=1", "color": "#ee7fac", "line": False, "marker": True,
+                         "points": [{"x_pct": eval_res["shuffled_win_plus_8nbr"]["cand_frac_pct"], "label": "50 permutations",
+                                     **{f"recall@{k}": eval_res["shuffled_win_plus_8nbr"][f"recall@{k}"] for k in KS}}]})
+
+    som_q = [s["query_cost"] for s in soms]
+    cost_rows = [{
+        "label": f"SOM ({len(SOM_SEEDS)} seeds)",
+        "build": fmt_spread([s["train_s"] for s in soms]) + " (engine-reported training)",
+        "queries": fmt_spread([c["transform_s"] for c in som_q], digits=3),
+        "first_call": "none (compiled C++)",
+        "rss": fmt_spread([s["peak_rss_mb"] for s in soms if s["peak_rss_mb"]], "MiB", 1) + " train · "
+               + fmt_spread([c["peak_rss_mib"] for c in som_q], "MiB", 0) + " queries",
+        "scope": "train: native sparse-bsom process (VmHWM, Linux); queries: FrozenProjector in a Python worker process",
+    }, {
+        "label": "PCA-2D",
+        "build": fmt_spread([pca["cost"]["fit_s"]]) + " (exact SVD + reference coordinates)",
+        "queries": fmt_spread([pca["cost"]["transform_s"]], digits=4),
+        "first_call": "none",
+        "rss": fmt_spread([pca["cost"]["peak_rss_mib"]], "MiB", 0),
+        "scope": "Python worker process (numpy dense float64 matrix, SVD)",
+    }]
+    for nn in UMAP_NEIGHBORS:
+        cs = [x["cost"] for x in proj_runs if x["key"] == f"umap{nn}"]
+        cost_rows.append({
+            "label": f"UMAP-2D n_neighbors={nn} ({len(cs)} seeds)",
+            "build": fmt_spread([c["fit_s"] for c in cs]) + " (fit)",
+            "queries": fmt_spread([c["transform_s"] for c in cs]) + " (transform)",
+            "first_call": (fmt_spread([c["warmup_s"] for c in cs]) + f" per process: fit on {projections.WARMUP_ROWS[0]} and "
+                           f"transform of {projections.WARMUP_ROWS[1]} synthetic rows, "
+                           "including numba compilation or cache loading"),
+            "rss": fmt_spread([c["peak_rss_mib"] for c in cs], "MiB", 0),
+            "scope": "Python worker process; one thread (a fixed random_state makes UMAP sequential)",
         })
+    machine = f"{platform.system()} {platform.machine()}, {os.cpu_count()} CPUs"
+    protocol_html = (
+        f"<strong>{n_ref}</strong> reference molecules fit every view; the <strong>{len(qry_idx)}</strong> held-out queries are only "
+        f"mapped afterwards (SOM: winning unit; PCA: reference mean and axes; UMAP: <code>transform</code>) and are the only ones scored. "
+        f"For each query and SOM radius r, the SOM candidates are the references in the cells within Chebyshev distance r of its "
+        f"winning cell on the torus (each cell once); PCA and UMAP then get <strong>the same number of candidates for that query</strong>, "
+        f"its nearest references in their 2D view (distance ties broken by reference order). Recall@k: share of the k most similar references "
+        f"(Morgan fingerprints, Tanimoto similarity, compared with all {n_ref} references) among the candidates; references tied with the k-th share the places left by the strictly more similar ones. "
+        f"The SOM trains with the Euclidean distance on the fingerprints, UMAP with the Jaccard distance (1 − Tanimoto): the results "
+        f"compare these complete configurations. Values: mean [min–max] over the seeds listed in the last column; the protocol "
+        f"(SOM seeds {', '.join(map(str, SOM_SEEDS))}; UMAP min_dist 0.1, n_neighbors {' and '.join(map(str, UMAP_NEIGHBORS))}, "
+        f"seeds {', '.join(map(str, UMAP_SEEDS))}) was fixed before the runs and every configuration is reported.")
+    cost_note_html = (
+        f"Measured on {esc_html(machine)} with {args.threads} thread(s) for the native engine, BLAS and numba. Each column has "
+        f"its own scope. <strong>Training</strong>: fitting each view on the {n_ref} references. <strong>Projection</strong>: "
+        f"placing the {len(qry_idx)} held-out queries in one batch (SOM: winning cell; PCA: the fitted axes; UMAP: "
+        "<code>transform</code>). Generating the candidates, computing the Tanimoto similarities and selecting the k most similar "
+        "belong to the evaluation and are not timed here. <strong>This page</strong> reads coordinates, cells and similarity lists "
+        "computed when it was built: selecting a molecule projects nothing; the page only recomputes that molecule's candidates "
+        f"and their Tanimoto scores. <strong>Warm-up</strong>: before its timed fit, each UMAP process fits {projections.WARMUP_ROWS[0]} and transforms "
+        f"{projections.WARMUP_ROWS[1]} synthetic rows; this covers numba compilation (or loading it from numba's cache) and also that algorithmic work. "
+        "The SOM and PCA have no such step. <strong>Peak RSS</strong>: the SOM training figure is the native sparse-bsom process "
+        "alone, which reads its input from a file; every other figure is a whole Python process (interpreter, libraries, "
+        "fingerprints and method). The SOM learns with the Euclidean distance on the fingerprints, UMAP with the Jaccard distance, "
+        "whose complement is the Tanimoto similarity used for scoring: these costs and results describe these complete "
+        "configurations, not a general ranking of the methods.")
+    controls = [
+        ("SOM: winning cell alone", "bsom_winning_cell"),
+        ("SOM: winning + 4 orthogonal neighbors", "bsom_win_plus_4nbr"),
+        ("SOM: winning + 8 neighbors (r=1)", "bsom_win_plus_8nbr"),
+        ("Shuffled grid: winning + 4 neighbors (50× avg)", "shuffled_win_plus_4nbr"),
+        ("Shuffled grid: winning + 8 neighbors (50× avg)", "shuffled_win_plus_8nbr"),
+        ("K-means (K=180): winning cluster", "kmeans_winning_cluster"),
+        ("K-means (K=180): 2 nearest centroids", "kmeans_top2_centroids"),
+        ("K-means (K=180): 5 nearest centroids", "kmeans_top5_centroids"),
+        ("PCA-2D quantile grid (12×15, not a neighbor search in the PCA cloud): winning + 8 neighbors",
+         "pca2d_quantile_grid_win_plus_8nbr"),
+    ]
+
+    git = bench.git_revision(HERE)
+    engine = bench.engine_provenance()
+    bsom_bin = REPO_ROOT / "build" / "sparse-bsom"
+    script_files = {p.name: sha256_file(p) for p in sorted(HERE.glob("*.py"))}
+    script_files["../molecular-common/molecules.py"] = sha256_file(HERE.parent / "molecular-common" / "molecules.py")
+    versions = {"python": platform.python_version(), "numpy": np.__version__, "scipy": __import__("scipy").__version__,
+                "rdkit": RDKIT_VERSION, "sparse_som": engine["version"]}
+    from importlib import metadata
+    for dist in ("umap-learn", "pynndescent", "numba", "llvmlite", "scikit-learn"):
+        try:
+            versions[dist] = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            versions[dist] = None
+    fp_hash = hashlib.sha256()
+    for X in (X_ref, X_qry):
+        fp_hash.update(X.indptr.astype(np.int64).tobytes())
+        fp_hash.update(X.indices.astype(np.int64).tobytes())
+    data_info = {
+        "tsv_file": TSV_PATH.name, "tsv_sha256": tsv_sha,
+        "fingerprint": f"Morgan bit fingerprint, radius={FP_RADIUS}, fpSize={FP_BITS}",
+        "split": f"80/20 deterministic after deduplication (seed={SPLIT_SEED})",
+        "n_reference": int(n_ref), "n_queries": int(len(qry_idx)),
+        "reference_ids_sha256": sha256_text("\n".join(records[int(i)]["chembl_id"] for i in ref_idx)),
+        "query_ids_sha256": sha256_text("\n".join(records[int(i)]["chembl_id"] for i in qry_idx)),
+        "fingerprints_sha256": fp_hash.hexdigest(),
+    }
+    provenance = {
+        "script": {"git": git, "files_sha256": script_files},
+        "engine": engine,
+        "native_cli": {"path": str(bsom_bin.relative_to(REPO_ROOT)), "sha256": sha256_file(bsom_bin),
+                       "built_from": "src/ of the checkout above (make -C src mk-bsom before training)"},
+    }
+    provenance_html = (
+        f"Source: <strong>{chembl_meta['chembl_db_version']}</strong> (released {chembl_meta['chembl_release_date']}, CC BY-SA 3.0), "
+        f"small molecules with max_phase ≥ 3; TSV SHA-256 <code>{tsv_sha[:16]}…</code>; split and fingerprint hashes, versions, "
+        f"threads and the full results are in <a href=\"comparison.json\"><code>comparison.json</code></a>. Script commit "
+        f"<code>{(git or {}).get('commit', 'unknown')[:12]}</code>{' (modified)' if git and git['dirty'] else ''}; "
+        f"sparse_som {esc_html(engine['version'])} ({esc_html(engine['commit'] or engine['commit_status'])}). "
+        "Regenerate with <code>python3 demo/molecular-atlas/build_atlas.py</code>. The molecule data and drawings are derived "
+        "from ChEMBL (EMBL-EBI) and licensed under <a href=\"https://creativecommons.org/licenses/by-sa/3.0/\">CC BY-SA 3.0</a>; "
+        "sparse-som is licensed under the GPLv3.")
 
     meta = {
         "chembl_db_version": chembl_meta["chembl_db_version"],
@@ -1081,43 +915,127 @@ def main():
         "grid": f"{GRID_H}x{GRID_W} toroidal RECT ({N_UNITS} units)",
         "toroidal": TOROIDAL,
         "init_method": "native sparse-bsom -I -S (distinct training observations sampled without replacement)",
-        "seed": SPLIT_SEED,
+        "seed": som0["seed"],
         "epochs": EPOCHS,
         "r0": R0,
         "rN": RN,
         "std": STD_COEFF,
         "threads": args.threads,
-        "train_time_s": round(train_s, 3),
-        "wall_time_s": round(wall_s, 3),
-        "peak_rss_mb": round(peak_rss_mb, 1) if peak_rss_mb is not None else None,
+        "train_time_s": round(som0["train_s"], 3),
+        "wall_time_s": round(som0["wall_s"], 3),
+        "peak_rss_mb": round(som0["peak_rss_mb"], 1) if som0["peak_rss_mb"] is not None else None,
         "peak_rss_scope": "sparse-bsom process only (VmHWM)",
-        "machine": f"{platform.system()} {platform.machine()}, {os.cpu_count()} CPUs",
-        "occupied_cells": occ_cells,
-        "ref_qe": round(ref_qe, 4),
-        "ref_te": round(ref_te, 4),
-        "heldout_qe": round(qry_qe, 4),
-        "heldout_te": round(qry_te, 4),
+        "machine": machine,
+        "occupied_cells": som0["occupied"],
+        "ref_qe": round(som0["ref_qe"], 4),
+        "ref_te": round(som0["ref_te"], 4),
+        "heldout_qe": round(som0["qry_qe"], 4),
+        "heldout_te": round(som0["qry_te"], 4),
         "diagnostics": diagnostics,
     }
-
-    metrics_out = {"meta": meta, "evaluation": eval_res}
     with open(METRICS_PATH, "w", encoding="utf-8") as f:
-        json.dump(metrics_out, f, indent=2)
+        json.dump({"meta": meta, "evaluation": eval_res}, f, indent=2)
+        f.write("\n")
 
-    atlas_payload = {
-        "meta": meta,
-        "grid": {"height": GRID_H, "width": GRID_W},
-        "evaluation": eval_res,
-        "cells": cells_payload,
-        "search_index": search_index,
+    comparison = {
+        "protocol": {
+            "views": "SOM (native BSom, Euclidean training), PCA-2D (exact SVD of the centered references), "
+                     "UMAP-2D (umap-learn, Jaccard distance = 1 - Tanimoto on the binary fingerprints)",
+            "fit": "references only; queries mapped afterwards (SOM BMU, PCA mean and axes, UMAP transform)",
+            "candidates": "SOM: references in the cells within Chebyshev distance r of the query's cell on the torus, each cell once; "
+                          "PCA/UMAP: the B nearest references in 2D (squared Euclidean distance on coordinates rounded to "
+                          f"{COORD_DECIMALS} decimals, ties by reference order), B = the SOM candidate count of the same query and radius",
+            "recall": "recall@k with ties at the k-th similarity sharing the remaining places (retrieval_metrics.py)",
+            "aggregation": "SOM: one value per SOM seed; PCA: one value per SOM budget vector; UMAP: per UMAP seed, the mean over the "
+                           "SOM budget vectors; tables give mean, min and max of these values",
+            "ks": list(KS), "radii": list(RADII), "som_seeds": list(SOM_SEEDS),
+            "umap": {**projections.UMAP_FIXED,
+                     "n_neighbors": list(UMAP_NEIGHBORS), "seeds": list(UMAP_SEEDS)},
+            "som": {"grid": f"{GRID_H}x{GRID_W}", "topology": "RECT", "toroidal": TOROIDAL, "epochs": EPOCHS,
+                    "r0": R0, "rN": RN, "std": STD_COEFF, "init": "native -I -S <seed>"},
+            "curve_budgets": list(CURVE_BUDGETS), "coordinate_decimals": COORD_DECIMALS,
+            "displayed": {"som_seed": som0["seed"], "umap_seed": UMAP_SEEDS[0]},
+        },
+        "data": data_info,
+        "environment": {"machine": machine, "platform": platform.platform(), "threads": args.threads,
+                        "worker_thread_env": {v: str(args.threads) for v in THREAD_ENV},
+                        "build_process_threads": bench.thread_settings(), "versions": versions},
+        "provenance": provenance,
+        "som_runs": [{"seed": s["seed"], "train_s": round(s["train_s"], 3), "wall_s": round(s["wall_s"], 3),
+                      "train_peak_rss_mib": round(s["peak_rss_mb"], 1) if s["peak_rss_mb"] else None,
+                      "occupied_cells": s["occupied"], "heldout_qe": round(s["qry_qe"], 4), "heldout_te": round(s["qry_te"], 4),
+                      "query_projection": s["query_cost"]} for s in soms],
+        "projection_runs": [{"view": r["key"], "n_neighbors": r["n_neighbors"], "seed": r["seed"], "cost": r["cost"]}
+                            for r in proj_runs],
+        "results": {"table": table, "paired_with_reference_som": paired, "per_run": per_run,
+                    "curve": curve_series},
+        "build_seconds": None,
     }
-    html_text = build_html(atlas_payload)
+
+    payload_results = {
+        "n_reference": int(n_ref), "n_queries": int(len(qry_idx)), "reference_som_seed": som0["seed"],
+        "protocol_html": protocol_html, "table": table,
+        "curve": {"x_min_pct": round(100.0 / n_ref, 3), "series": curve_series},
+        "cost": cost_rows, "cost_note_html": cost_note_html,
+        "controls": [{"label": lab, **eval_res[key]} for lab, key in controls],
+        "provenance_html": provenance_html,
+        "color_scales": {"mw": mw_scale, "tpsa": pct_scale(mols["tpsa"], 10), "hbd": pct_scale(mols["hbd"], 1),
+                         "hba": pct_scale(mols["hba"], 1)},
+    }
+    page_meta = {
+        "catalogue": (f"{len(order):,} small molecules from {chembl_meta['chembl_db_version']} that reached clinical phase 3 or "
+                      "later, after standardization and deduplication — a small clinical subset, not all of ChEMBL. The benchmark "
+                      f"splits them into {n_ref:,} reference molecules and {len(qry_idx):,} held-out queries."),
+        "fingerprint": (f"Morgan fingerprint, radius {FP_RADIUS}, {FP_BITS} bits, binary; stereochemistry (chirality) not encoded, "
+                        "so two stereoisomers can have identical fingerprints"),
+        "metric": ("Tanimoto similarity of the fingerprints: bits set in both / bits set in either, from 0 to 1. It is not a "
+                   "percentage of shared structure."),
+        "som": (f"{GRID_H}×{GRID_W} toroidal sparse-som BSom, trained with the Euclidean distance on the {n_ref:,} reference "
+                "fingerprints; each cell's prototype is a learned vector of numbers, not a molecule"),
+        "projections": (f"PCA-2D and UMAP-2D (Jaccard distance, n_neighbors {' or '.join(map(str, UMAP_NEIGHBORS))}) fit on the "
+                        f"{n_ref:,} references; the held-out queries are placed afterwards. All coordinates are computed when the "
+                        "page is built: selecting a molecule projects nothing."),
+        "fp_bits": FP_BITS,
+        "default_radius": DEFAULT_RADIUS, "default_views": ["som", f"umap{UMAP_NEIGHBORS[0]}"],
+        "default_molecule": DEFAULT_MOLECULE,
+    }
+    payload = atlas_page.build_payload(
+        meta=page_meta, grid={"height": GRID_H, "width": GRID_W}, ks=KS, radii=RADII, mols=mols,
+        fingerprints=[records[int(i)]["on_bits"] for i in order],
+        som_units=np.concatenate([som0["ref_units"], som0["qry_units"]]), umat=umat.ravel(),
+        views=views, nbrs=nbrs, check=check, results=payload_results)
+    bad = atlas_page.verify_payload(payload)
+    if bad:
+        raise RuntimeError(f"{bad} query scores recomputed from the page data differ from the evaluation")
+    html_text = atlas_page.build_html(payload)
     html_path.parent.mkdir(parents=True, exist_ok=True)
+    mol_dir = args.out / "mol"
+    mol_dir.mkdir(parents=True, exist_ok=True)
+    svg_bytes = 0
+    for ridx in order:
+        rec = records[int(ridx)]
+        svg = render_mol_svg(rec["smiles"])
+        svg_bytes += len(svg)
+        (mol_dir / f"{rec['chembl_id']}.svg").write_text(svg, encoding="utf-8")
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html_text)
 
-    print(f"\nWrote {METRICS_PATH} and {html_path} ({len(html_text)/1024:.1f} KiB)")
-    print(json.dumps(eval_res, indent=2))
+    comparison["build_seconds"] = round(time.perf_counter() - t_build, 1)
+    comparison["page"] = {"index_html_bytes": len(html_text.encode("utf-8")), "molecule_svgs": len(order),
+                          "molecule_svg_bytes": svg_bytes}
+    with open(COMPARISON_PATH, "w", encoding="utf-8") as f:
+        json.dump(comparison, f, indent=1)
+        f.write("\n")
+
+    print(f"\nWrote {METRICS_PATH.name}, {COMPARISON_PATH.name}, {html_path} ({len(html_text)/1024:.1f} KiB) "
+          f"and {len(order)} drawings ({svg_bytes/1024/1024:.1f} MiB) in {mol_dir}")
+    for row in table:
+        print(f"r={row['radius']} {row['label']:<32} cands {row['candidates']['mean']:7.1f}  " +
+              "  ".join(f"R@{k} {row[f'recall@{k}']['mean']:6.2f}" for k in KS))
+
+
+def esc_html(s) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
 
 
 if __name__ == "__main__":
