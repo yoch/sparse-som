@@ -143,7 +143,7 @@ python3 -m pip install "git+https://github.com/yoch/sparse-som@<commit>#subdirec
 
 Set `OMP_NUM_THREADS` (`sparse_som` and scikit-learn) and `OPENBLAS_NUM_THREADS` (BLAS) to fix the thread counts. The JSON records both and the thread pools that `threadpoolctl` sees.
 
-The helper tests run in CI with a quick run on Linux, macOS and Windows:
+For each release, the `release platforms` workflow runs the helper tests and a quick run on Linux, macOS and Windows:
 
 ```bash
 python3 -m pytest python/examples/test_news20_neighborhood_benchmark.py

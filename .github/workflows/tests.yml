@@ -1,5 +1,7 @@
 name: tests
 
+# Every pull request and master: Linux and Windows. macOS and the news20
+# benchmark example run for releases only (release-platforms.yml).
 on:
   push:
     branches: [master]
@@ -33,10 +35,6 @@ jobs:
             python: "3.13"
             numpy: "numpy"
             openmp: "0"
-          # Apple clang, with Homebrew's libomp (#3)
-          - os: macos-latest
-            python: "3.13"
-            numpy: "numpy"
           # MSVC, OpenMP 2.0 (#11)
           - os: windows-latest
             python: "3.13"
@@ -46,9 +44,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - name: Install libomp (macOS)
-        if: runner.os == 'macOS'
-        run: brew install libomp
       # Install from the sdist, in an isolated build: this checks MANIFEST.in
       # and the build requirements of pyproject.toml as well.
       - name: Build the sdist
@@ -75,17 +70,10 @@ jobs:
         run: python -c "import os, sparse_som.som as m; e = os.environ['SPARSE_SOM_OPENMP'] != '0'; print('OpenMP:', m._HAS_OPENMP); assert m._HAS_OPENMP == e, e"
 
   native:
-    name: native (C++ library and CLI) / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: native (C++ library and CLI) / ubuntu-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install libomp (macOS)
-        if: runner.os == 'macOS'
-        run: brew install libomp
       - name: Check the OpenMP flags
         run: |
           flags=$(sh src/openmp-flags.sh g++)
@@ -95,40 +83,6 @@ jobs:
         run: make -C src all
       - name: Native tests
         run: make -C src test
-
-  # The news20 benchmark example: its helper tests and a quick run, on the
-  # three platforms (the peak RSS units differ between Linux and macOS, and
-  # Windows has no resource module).
-  examples:
-    name: examples / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - name: Install libomp (macOS)
-        if: runner.os == 'macOS'
-        run: brew install libomp
-      - name: Install
-        run: python -m pip install numpy scipy scikit-learn threadpoolctl pytest ./python
-      # Run outside the checkout, so that the installed (compiled) package is
-      # imported, not python/sparse_som.
-      - name: Test the benchmark helpers
-        working-directory: ${{ runner.temp }}
-        shell: bash
-        run: python -m pytest -q -p no:cacheprovider "$GITHUB_WORKSPACE/python/examples/test_news20_neighborhood_benchmark.py"
-      - name: Quick benchmark run
-        working-directory: ${{ runner.temp }}
-        shell: bash
-        env:
-          OMP_NUM_THREADS: "2"
-          OPENBLAS_NUM_THREADS: "2"
-        run: python "$GITHUB_WORKSPACE/python/examples/news20_neighborhood_benchmark.py" --quick --shuffles 5 --json quick.json
 
   docs:
     name: docs (as on Read the Docs)
