@@ -176,7 +176,7 @@ print('='*50)
 print(classification_report(y_test, y_pred, zero_division=0))
 ```
 
-Other examples are available in the `python/examples` directory.
+Other examples are available in the `python/examples` directory. Among them, [`news20_neighborhood_benchmark.py`](python/examples/news20_neighborhood_benchmark.py) measures how much class information the neighboring cells of a `BSom` map keep on held-out `news20` documents when the winning cell is masked, against shuffled grids and K-means neighborhoods with a similar number of candidate documents ([results](python/examples/news20_neighborhood_benchmark.md)).
 
 ### Interactive demo: molecular fingerprint atlas
 
