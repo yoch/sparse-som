@@ -6,7 +6,7 @@ A static page that compares one molecule of the catalogue with **every other mol
 
 ## What you can do
 
-- **Pick a molecule** by name or ChEMBL ID. The suggestions are taken from the catalogue only.
+- **Pick a molecule** by name or ChEMBL ID. The suggestions are taken from the catalogue only. A name or ID removed by the deduplication leads to the entry that was kept, and the page says so: `CHEMBL941` (imatinib) has the same standardized structure as `CHEMBL1642` (imatinib mesylate), so the catalogue keeps `CHEMBL1642`.
 - **Read its most similar molecules** in the catalogue: structure, name, ChEMBL ID, Tanimoto score, and the number of bits in common and in either fingerprint.
 - **Choose the number of results** (1 to 100). The first results do not change with this number.
 - **Filter by a minimum score** (optional). The filter only removes results; it does not define a family. A filter that no molecule meets says so, and gives the highest score.
@@ -14,7 +14,7 @@ A static page that compares one molecule of the catalogue with **every other mol
   - "Find its neighbors" makes a result the selected molecule;
   - "Locate on the atlas" opens the [atlas](../molecular-atlas/) on that molecule;
   - from the atlas, "Find its neighbors in the whole catalogue" opens this page on the selected molecule.
-- **Share or reload a search:** its state is in the address (`#q=CHEMBL941&k=10&min=0.5`). The ranking depends only on these three values, never on how the page was reached.
+- **Share or reload a search:** its state is in the address (`#q=CHEMBL1642&k=10&min=0.5`). The ranking depends only on these three values, never on how the page was reached.
 
 ## Search contract
 
@@ -62,14 +62,18 @@ Measured locally on a 4-CPU Linux x86_64 machine, headless Chromium (Playwright)
 | | 6.9 s | draw 3,073 SVG structures |
 | Data written | 553 KiB (242 KiB gzip) | `catalogue.js`; the fingerprints alone are 271 KiB as 16-bit integers |
 | | 41 MiB | 3,073 drawings, loaded on demand (about 14 KiB each) |
-| Page, initial load | see the [PR](#) | navigation to a ready page, local server |
-| One search | see the [PR](#) | 3,072 scores; then selection and sort |
+| Page, initial load | 8.5 ms | loading `catalogue.js` from a local server (no network latency) |
+| | 7.5 ms | decoding and checking the fingerprints (`makeCatalogue`) |
+| | 46 ms | from navigation start to the end of the page's script |
+| One search, mean over the 3,073 molecules | 0.18 ms | 3,072 Tanimoto scores |
+| | 0.74 ms | keeping the eligible molecules, sorting them and taking the first k |
+| One search shown, CHEMBL1642 | 1.8 ms | from the change of address to the updated table, drawings excluded (they load afterwards) |
 
-The browser figures depend on the machine; the [browser check](browser_check.js) prints them.
+The browser figures come from one run of the [browser check](browser_check.js) and depend on the machine; the check prints them. Chromium rounds `performance.now()` to 0.1 ms, so the per-search figures are means over the 3,073 searches.
 
-For reference only: RDKit's `BulkTanimotoSimilarity` compares the 615 held-out queries of the atlas with its 2,458 references in about 0.25 s, in a Python process. This is a different task and setting from the page, and from projecting molecules onto a map; it is not comparable with the projection times of the atlas.
+For reference only: RDKit's `BulkTanimotoSimilarity` compares the 615 held-out queries of the atlas with its 2,458 references in 0.12 to 0.16 s here (two runs of [`search_oracle.py`](search_oracle.py)), in a Python process. This is a different task and setting from the page, and from projecting molecules onto a map; it is not comparable with the projection times of the atlas.
 
-No Web Worker is used: a search takes a few milliseconds on the main thread (see above). The page never builds a similarity matrix: each search computes one row of 3,072 scores.
+No Web Worker is used: a search takes about 1 ms on the main thread. The page never builds a similarity matrix: each search computes one row of 3,072 scores.
 
 ## Checks
 

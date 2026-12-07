@@ -72,8 +72,9 @@ def test_exported_bits_are_the_rdkit_fingerprints(built):
     for r, n, cid in zip(records, data["n_bits"], data["ids"]):
         assert cid == r["chembl_id"] and flat[start:start + n].tolist() == r["on_bits"]
         start += n
-    merged = {i for ids in data["merged"].values() for i in ids}
-    assert not merged & set(data["ids"])
+    merged = [m[0] for pairs in data["merged"].values() for m in pairs]
+    assert len(merged) == len(set(merged)) and not set(merged) & set(data["ids"])
+    assert data["merged"]["CHEMBL1642"] == [["CHEMBL941", "IMATINIB"]]
 
 
 def test_encode_refuses_bits_out_of_order_or_range():

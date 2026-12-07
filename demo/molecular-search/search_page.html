@@ -105,6 +105,13 @@ try {
 }
 
 const N = cat ? cat.n : 0;
+// IDs and names removed as duplicates of a kept entry (same standardized structure)
+const ALIAS = new Map(), ALIAS_NAMES = [];
+if (cat) for (const [kept, pairs] of Object.entries(D.merged)) for (const [id, name] of pairs) {
+  const j = cat.index.get(kept);
+  if (j !== undefined) { ALIAS.set(id, j); ALIAS_NAMES.push({id, name, j}); }
+}
+const aliasNote = (id, j) => `${id} has the same standardized structure as ${D.ids[j]} (${D.names[j]}): the catalogue keeps one entry, ${D.ids[j]}.`;
 const img = (j, cls) => `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(D.names[j])}" src="mol/${encodeURIComponent(D.ids[j])}.svg">`;
 const atlasHref = j => `../molecular-atlas/index.html#mol=${encodeURIComponent(D.ids[j])}`;
 const chemblHref = j => `https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(D.ids[j])}/`;
@@ -126,26 +133,40 @@ function go(id, push) {
 }
 
 // ---------- name and ID lookup ----------
+// suggestions: {i: kept entry, alias: removed duplicate matched, or null}
 function matches(text, max) {
   const q = text.trim().toLowerCase();
   if (!q || !cat) return [];
   const exact = [], prefix = [], inside = [];
-  for (let i = 0; i < N; i++) {
-    const a = D.ids[i].toLowerCase(), b = D.names[i].toLowerCase();
-    if (a === q || b === q) exact.push(i);
-    else if (a.startsWith(q) || b.startsWith(q)) prefix.push(i);
-    else if (b.includes(q)) inside.push(i);
+  const test = (a, b, item) => {
+    if (a === q || b === q) exact.push(item);
+    else if (a.startsWith(q) || b.startsWith(q)) prefix.push(item);
+    else if (b.includes(q)) inside.push(item);
+  };
+  for (let i = 0; i < N; i++) test(D.ids[i].toLowerCase(), D.names[i].toLowerCase(), {i, alias: null});
+  for (const al of ALIAS_NAMES) test(al.id.toLowerCase(), al.name.toLowerCase(), {i: al.j, alias: al});
+  const seen = new Set(), out = [];
+  for (const m of exact.concat(prefix, inside)) {
+    const key = m.i + ":" + (m.alias ? m.alias.id : "");
+    if (!seen.has(key)) { seen.add(key); out.push(m); }
   }
-  return exact.concat(prefix, inside).slice(0, max);
+  return out.slice(0, max);
 }
 let sugg = [], active = -1;
 function showSuggest() {
   const ul = $("suggest");
-  ul.innerHTML = sugg.map((i, t) => `<li role="option" id="opt${t}" aria-selected="${t === active}" data-i="${i}">${esc(D.names[i])} <small>${esc(D.ids[i])}</small></li>`).join("");
+  ul.innerHTML = sugg.map((m, t) => `<li role="option" id="opt${t}" aria-selected="${t === active}" data-t="${t}">` +
+    (m.alias ? `${esc(m.alias.name)} <small>${esc(m.alias.id)} → kept as ${esc(D.names[m.i])} ${esc(D.ids[m.i])}</small>`
+             : `${esc(D.names[m.i])} <small>${esc(D.ids[m.i])}</small>`) + `</li>`).join("");
   ul.style.display = sugg.length ? "block" : "none";
   $("query").setAttribute("aria-expanded", sugg.length ? "true" : "false");
 }
-function pick(i) { sugg = []; showSuggest(); $("query").value = D.names[i]; go(D.ids[i], true); }
+let pendingNote = "";   // shown by the next render
+function pick(m) {
+  sugg = []; showSuggest(); $("query").value = D.names[m.i];
+  pendingNote = m.alias ? aliasNote(m.alias.id, m.i) : "";
+  go(D.ids[m.i], true);
+}
 $("query").addEventListener("input", e => {
   sugg = matches(e.target.value, 8); active = sugg.length ? 0 : -1; showSuggest();
   if (e.target.value.trim() && !sugg.length) note(`No molecule of this catalogue (${N.toLocaleString("en")} molecules) matches “${e.target.value.trim()}”.`);
@@ -157,7 +178,7 @@ $("query").addEventListener("keydown", e => {
   else if (e.key === "Enter") { if (active >= 0) pick(sugg[active]); e.preventDefault(); }
   else if (e.key === "Escape") { sugg = []; showSuggest(); }
 });
-$("suggest").addEventListener("mousedown", e => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+$("suggest").addEventListener("mousedown", e => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pick(sugg[+li.dataset.t]); } });
 $("query").addEventListener("blur", () => setTimeout(() => { sugg = []; showSuggest(); }, 150));
 $("k").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
 $("min").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
@@ -169,7 +190,7 @@ function renderSelected(q) {
   $("props").innerHTML = `
     <div><strong>${esc(D.names[q])}</strong></div>
     <div><a href="${chemblHref(q)}" target="_blank" rel="noopener">${esc(D.ids[q])}</a> on the ChEMBL site</div>
-    ${merged.length ? `<div>Same standardized structure as ${merged.map(esc).join(", ")}, merged into this entry</div>` : ""}
+    ${merged.length ? `<div>Also stands for ${merged.map(([id, name]) => `${esc(name)} (${esc(id)})`).join(", ")}: same standardized structure, merged into this entry</div>` : ""}
     <div>Max clinical phase ${D.phase[q]} · MW ${D.mw[q]} Da · logP ${D.logp[q]} · ${cat.count(q)} fingerprint bits set</div>
     <div>${D.on_atlas[q] ? `<a href="${atlasHref(q)}">Locate on the atlas</a> (SOM, PCA and UMAP views)` : "No position on the atlas: this molecule is not in the atlas catalogue."}</div>`;
   $("selCard").hidden = false;
@@ -179,6 +200,12 @@ function render() {
   if (!cat) return;
   const t0 = performance.now(), s = readHash();
   if (!s.id) { $("selCard").hidden = true; $("resCard").hidden = true; return; }
+  if (!cat.index.has(s.id) && ALIAS.has(s.id)) {
+    const j = ALIAS.get(s.id);
+    pendingNote = aliasNote(s.id, j);
+    history.replaceState(null, "", hashOf(D.ids[j], s.k, s.min));
+    render(); return;
+  }
   const q = cat.index.get(s.id);
   if (q === undefined) { fail(`${s.id} is not in this catalogue.`); $("selCard").hidden = true; $("resCard").hidden = true; return; }
   if (!Number.isInteger(s.k) || s.k < 1) { fail("The number of results must be a positive integer."); return; }
@@ -187,7 +214,7 @@ function render() {
   else { $("k").add(new Option(s.k, s.k)); $("k").value = s.k; }
   $("min").value = s.min === null ? "" : s.min;
   if (document.activeElement !== $("query")) $("query").value = D.names[q];
-  note("");
+  note(pendingNote); pendingNote = "";
   const r = SearchCore.search(cat, q, { k: s.k, min: s.min });
   renderSelected(q);
   $("resTitle").textContent = `Most similar molecules to ${D.names[q]} in the catalogue`;

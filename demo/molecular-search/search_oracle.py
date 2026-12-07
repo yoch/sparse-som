@@ -58,8 +58,9 @@ def main(out_dir: Path) -> int:
           "(Python loop and sorting included; not a speed reference)")
     print(f"largest score difference: {worst:.3g}")
     for r, (n, ident, ties) in counts.items():
-        print(f"  {r}s as queries: {n}, with an identical fingerprint among the top {K}: {ident}, "
-              f"with a tie cut at the {K}th place: {ties}")
+        label = "held-out queries" if r == "query" else "references"
+        print(f"  {label} of the atlas as queries: {n}, with an identical fingerprint among the top {K}: "
+              f"{ident}, with a tie cut at the {K}th place: {ties}")
     # the reference point quoted in the documentation: 615 queries against 2,458 references
     t = time.perf_counter()
     ref_fps = [fps[int(i)] for i in ref]

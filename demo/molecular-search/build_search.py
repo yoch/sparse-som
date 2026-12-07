@@ -81,7 +81,9 @@ def catalogue_data(records, stats, tsv_sha: str, atlas_ids) -> dict:
         "logp": [r["logp"] for r in records],
         "n_bits": [r["n_bits"] for r in records],
         "fp": encode_on_bits(records),
-        "merged": {r["chembl_id"]: r["merged_ids"] for r in records if r["merged_ids"]},
+        # entries removed as duplicates: {kept ID: [[removed ID, its name], ...]}
+        "merged": {r["chembl_id"]: [list(x) for x in zip(r["merged_ids"], r["merged_names"])]
+                   for r in records if r["merged_ids"]},
         "on_atlas": [1 if i in atlas_ids else 0 for i in ids],
     }
 

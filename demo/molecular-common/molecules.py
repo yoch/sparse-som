@@ -65,7 +65,8 @@ def load_and_standardize(tsv_path: Path = TSV_PATH):
     """Standardize SMILES with RDKit, filter size, deduplicate by canonical SMILES.
 
     Records keep the order of the TSV (sorted by ChEMBL ID); a duplicate keeps
-    the first ChEMBL ID and is listed in the ``merged_ids`` of that record.
+    the first ChEMBL ID and is listed, with its name, in the ``merged_ids`` and
+    ``merged_names`` of that record.
     """
     lfc = rdMolStandardize.LargestFragmentChooser()
     uncharger = rdMolStandardize.Uncharger()
@@ -109,6 +110,7 @@ def load_and_standardize(tsv_path: Path = TSV_PATH):
             if std_smi in seen_smiles:
                 dup_removed += 1
                 seen_smiles[std_smi]["merged_ids"].append(cid)
+                seen_smiles[std_smi]["merged_names"].append(name or cid)
                 continue
 
             fp = fgen.GetFingerprint(mol)
@@ -131,6 +133,7 @@ def load_and_standardize(tsv_path: Path = TSV_PATH):
                 "on_bits": on_bits,
                 "scaffold": scaf,
                 "merged_ids": [],
+                "merged_names": [],
             }
             seen_smiles[std_smi] = rec
             records.append(rec)
