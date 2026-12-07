@@ -48,7 +48,7 @@ def load(out: Path) -> dict:
 
 
 def test_build_needs_no_atlas_machinery_and_writes_every_file(built):
-    for name in ("index.html", "search_core.js", "catalogue.js", "build_info.json"):
+    for name in ("index.html", "search_core.js", "lazy_load.js", "catalogue.js", "smiles.js", "build_info.json"):
         assert (built / name).is_file()
     data = load(built)
     assert len(list((built / "mol").glob("*.svg"))) == len(data["ids"]) == 3073
@@ -88,6 +88,12 @@ def test_encode_refuses_bits_out_of_order_or_range():
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
 def test_search_engine_in_node():
     run = subprocess.run(["node", "--test", str(HERE / "test_search_core.js")], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
+def test_lazy_loading_in_node():
+    run = subprocess.run(["node", "--test", str(HERE / "test_lazy_load.js")], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout + run.stderr
 
 

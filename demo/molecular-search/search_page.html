@@ -91,6 +91,7 @@
   </div>
 </div>
 <script src="search_core.js"></script>
+<script src="lazy_load.js"></script>
 <script src="catalogue.js"></script>
 <script>
 "use strict";
@@ -106,6 +107,7 @@ function note(text) { const m = $("msg"); m.textContent = text; m.className = "m
 
 try {
   if (!window.SearchCore) throw new Error("search_core.js did not load");
+  if (!window.LazyLoad) throw new Error("lazy_load.js did not load");
   if (!D) throw new Error("catalogue.js did not load");
   const t = performance.now();
   cat = SearchCore.makeCatalogue(D);
@@ -128,16 +130,18 @@ const img = (j, cls) => `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt=
 const atlasHref = j => `${D.meta.atlas || "../molecular-atlas/index.html"}#mol=${encodeURIComponent(D.ids[j])}`;
 const SCAF_COUNT = new Map();
 if (cat) D.scaffold.forEach(t => { if (t >= 0) SCAF_COUNT.set(t, (SCAF_COUNT.get(t) || 0) + 1); });
-function loadScript(src, name) {
-  return new Promise((resolve, reject) => {
-    if (window[name]) return resolve(window[name]);
-    const el = document.createElement("script");
-    el.src = src;
-    el.onload = () => window[name] ? resolve(window[name]) : reject(new Error(src + " holds no data"));
-    el.onerror = () => reject(new Error(src + " could not be loaded"));
-    document.head.appendChild(el);
-  });
-}
+// data loaded on demand: one shared load per file, forgotten after a failure so that it can be retried
+const DATA_FILES = { SEARCH_SMILES: "smiles.js", SEARCH_ACTIVITIES: "activities.js" };
+const loadData = LazyLoad.makeLoader(name => new Promise((resolve, reject) => {
+  if (window[name]) return resolve(window[name]);
+  const src = DATA_FILES[name], el = document.createElement("script");
+  el.src = src;
+  el.onload = () => { if (window[name]) resolve(window[name]); else { el.remove(); reject(new Error(src + " holds no data")); } };
+  el.onerror = () => { el.remove(); reject(new Error(src + " could not be loaded; close and open this section to try again")); };
+  document.head.appendChild(el);
+}));
+// each rendered card takes a token: an answer only fills the card that asked for it, if it is still the one shown
+const SELECTION = LazyLoad.makeSelection();
 const chemblHref = j => `https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(D.ids[j])}/`;
 const fmt = s => s.toFixed(3);
 
@@ -232,23 +236,27 @@ function renderSelected(q) {
     ${D.series && D.series[q].length ? `<details id="acts"><summary>Activity rows of this extract</summary><div id="actsBody" class="note">Loading…</div></details>` : ""}
     <div>${D.on_atlas[q] ? `<a href="${atlasHref(q)}">Locate on the atlas</a> (SOM, PCA and UMAP views)` : "No position on the atlas: this molecule is not in the atlas catalogue."}</div>`;
   $("selCard").hidden = false;
-  $("structs").addEventListener("toggle", () => {
-    if (!$("structs").open) return;
-    loadScript("smiles.js", "SEARCH_SMILES").then(S => {
+  // the elements of this card, captured now: a late answer never looks them up again by ID
+  const token = SELECTION.next();
+  const structs = $("structs"), structsBody = $("structsBody"), acts = $("acts"), actsBody = $("actsBody");
+  const live = el => () => token.current() && el.isConnected;
+  structs.addEventListener("toggle", () => {
+    if (!structs.open) return;
+    LazyLoad.deliver(loadData("SEARCH_SMILES"), live(structsBody), S => {
       const a = S.source[q], b = S.standardized[q];
-      $("structsBody").innerHTML = `<div>Source (ChEMBL, as extracted): <span class="smi">${esc(a)}</span></div>` +
+      structsBody.innerHTML = `<div>Source (ChEMBL, as extracted): <span class="smi">${esc(a)}</span></div>` +
         `<div>Compared (standardized: largest fragment, uncharged): <span class="smi">${esc(b)}</span></div>` +
         `<div>${a === b ? "The two are written identically." : "The standardization changed the structure or its writing."} The drawing, the fingerprint and the descriptors use the compared structure.</div>`;
-    }, e => { $("structsBody").textContent = e.message; });
+    }, e => { structsBody.textContent = e.message; });
   });
-  if ($("acts")) $("acts").addEventListener("toggle", () => {
-    if (!$("acts").open) return;
-    loadScript("activities.js", "SEARCH_ACTIVITIES").then(ACT => {
+  if (acts) acts.addEventListener("toggle", () => {
+    if (!acts.open) return;
+    LazyLoad.deliver(loadData("SEARCH_ACTIVITIES"), live(actsBody), ACT => {
       const rows = ACT[D.ids[q]] || [];
-      $("actsBody").innerHTML = `<p>${rows.length} row${rows.length === 1 ? "" : "s"}, each in its own assay context; values are not combined. pChEMBL = −log10 of the molar value.</p><div class="scroll"><table class="acts"><thead><tr>` +
+      actsBody.innerHTML = `<p>${rows.length} row${rows.length === 1 ? "" : "s"}, each in its own assay context; values are not combined. pChEMBL = −log10 of the molar value.</p><div class="scroll"><table class="acts"><thead><tr>` +
         ["Molecule", "Target", "Assay", "Type", "Relation", "Value", "Units", "pChEMBL", "Document"].map(t => `<th>${t}</th>`).join("") + `</tr></thead><tbody>` +
         rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
-    }, e => { $("actsBody").textContent = e.message; });
+    }, e => { actsBody.textContent = e.message; });
   });
 }
 

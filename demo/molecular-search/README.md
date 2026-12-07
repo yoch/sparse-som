@@ -66,7 +66,7 @@ python3 demo/molecular-search/build_search.py --out _site/molecular-search
 The build reads the committed ChEMBL extract of the atlas through the shared module [`../molecular-common/molecules.py`](../molecular-common/molecules.py). That module loads, standardizes and deduplicates the extract, and computes the fingerprints and the drawings. The build needs RDKit and numpy only. [`test_search.py`](test_search.py) builds the demo in a process where `sparse_som`, UMAP, numba, scikit-learn and scipy cannot be imported. It also checks that the catalogue has the IDs, fingerprints and split recorded by the atlas build.
 
 The build writes:
-- `index.html` and `search_core.js`, the page;
+- `index.html`, `search_core.js` and `lazy_load.js`, the page. [`lazy_load.js`](lazy_load.js) ties what is loaded on demand to the card that asked for it: an answer that arrives after another molecule was selected, data or error, is dropped; a failed load can be retried;
 - `catalogue.js`, the IDs, names, phases, MW, logP, TPSA, H-bond donors and acceptors, a scaffold index and the on-bits of every fingerprint, as 16-bit integers in base64. It is a script, so that the page also opens from the file system;
 - `smiles.js`, the source and standardized SMILES, loaded when a card asks for them;
 - `mol/<ChEMBL ID>.svg`, one drawing per molecule, loaded only for the molecules shown;
@@ -113,12 +113,15 @@ The browser check drives the page in Chromium with [Playwright](https://playwrig
 - it checks the back button and the links to and from the atlas;
 - it checks a 390 px wide screen, with no console error.
 
+[`browser_check_lazy.js`](browser_check_lazy.js) holds the responses of `smiles.js` and `activities.js` and releases them after a change of molecule: an answer, or an error, for the previous molecule must never reach the current card, nor a card without that section, and must leave no console error or unhandled rejection. [`test_lazy_load.js`](test_lazy_load.js) tests the same rules in Node, with answers arriving in the reverse order of the selections. Chromium merges the two identical requests into one, so the browser cannot produce that order.
+
 [`search_oracle.py`](search_oracle.py) then recomputes every one of the 3,073 top-10 lists with RDKit alone. It re-parses the standardized SMILES, and uses RDKit's bit vectors and `BulkTanimotoSimilarity`. It compares the IDs and the order exactly, and the scores to 1e-12. It also recomputes the TPSA, H-bond counts and scaffold groups of every molecule, and the filtered searches the check recorded.
 
 ```bash
 mkdir -p /tmp/demos && cp -r _site/molecular-search _site/molecular-atlas /tmp/demos/
 python3 -m http.server -d /tmp/demos 8766 &
 node demo/molecular-search/browser_check.js http://localhost:8766/ /tmp/search-check
+node demo/molecular-search/browser_check_lazy.js http://localhost:8766/
 python3 demo/molecular-search/search_oracle.py /tmp/search-check
 ```
 

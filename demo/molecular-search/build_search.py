@@ -10,7 +10,7 @@ similarity: it writes the on-bits of every fingerprint, and the page compares
 the selected molecule with every other molecule of the catalogue. It needs
 RDKit and numpy only; no SOM, UMAP or sparse-som.
 
-Output: index.html, search_core.js, catalogue.js (the data, loaded by a script
+Output: index.html, search_core.js, lazy_load.js, catalogue.js (the data, loaded by a script
 tag so that the page also opens from the file system), smiles.js (the source
 and standardized SMILES, loaded when the card asks for them), mol/<ChEMBL ID>.svg
 and build_info.json (the preparation times and the sizes of what was written).
@@ -40,6 +40,7 @@ import molecules as mol  # noqa: E402
 EXPERIMENTS = HERE / "experiments"
 PAGE = HERE / "search_page.html"
 CORE = HERE / "search_core.js"
+LAZY = HERE / "lazy_load.js"
 
 
 def encode_on_bits(records) -> str:
@@ -202,6 +203,7 @@ def main(argv=None) -> int:
     if acts is not None:
         size["activities_js"] = write_script(args.out / "activities.js", "SEARCH_ACTIVITIES", acts)
     shutil.copyfile(CORE, args.out / "search_core.js")
+    shutil.copyfile(LAZY, args.out / "lazy_load.js")
     shutil.copyfile(PAGE, args.out / "index.html")
     t_export = time.perf_counter() - t
 
