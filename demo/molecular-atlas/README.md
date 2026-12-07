@@ -43,7 +43,7 @@ The page is built by the [`pages` workflow](../../.github/workflows/pages.yml) a
 
 Training uses **Euclidean distance** (`BSom`). Retrieval is evaluated with **exact binary Tanimoto similarity**: 615 held-out queries against the 2,458 reference compounds (mean true top-1 Tanimoto = `0.5159`).
 
-Recall@k is the fraction of a query's k nearest reference molecules that are among its candidates. The molecules strictly more similar than the k-th one count one each. The molecules tied with the k-th one share the remaining places, so a tied candidate never stands in for a missed, more similar one.
+Recall@k is the fraction of a query's k nearest reference molecules that are among its candidates. The molecules strictly more similar than the k-th one count one each. The molecules tied with the k-th one share the remaining places, so a tied candidate never stands in for a missed, more similar one. This is the best recall over the admissible sets of k nearest neighbors. [`retrieval_metrics.py`](retrieval_metrics.py) computes it, and [`test_retrieval_metrics.py`](test_retrieval_metrics.py) checks it against an enumeration of these sets.
 
 | Strategy | Mean cands | Median cands | % of library | Recall@1 | Recall@5 | Recall@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -74,6 +74,12 @@ python3 demo/molecular-atlas/build_atlas.py --out _site/x   # write the page els
 ```
 
 The script rewrites `metrics.json` and writes `index.html`. That page is ignored by git.
+
+The recall tests need only `numpy` and `pytest`; the `pages` workflow runs them before each build:
+
+```bash
+python3 -m pytest demo/molecular-atlas
+```
 
 ## License
 

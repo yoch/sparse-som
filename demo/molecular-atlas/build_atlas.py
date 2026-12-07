@@ -36,6 +36,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -50,6 +51,10 @@ from rdkit.Chem.MolStandardize import rdMolStandardize
 from rdkit.Chem.Scaffolds import MurckoScaffold
 
 from sparse_som import FrozenProjector, topology
+
+# the helper module next to this script, also under python -P or -I
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retrieval_metrics import kth_thresholds, recall_at_k  # noqa: E402
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -479,7 +484,8 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     Tanimoto similarity) found among the candidates. The molecules strictly
     more similar than the k-th one are all among the k nearest and count one
     each; the molecules tied with the k-th one share the remaining places, so
-    a tied candidate never stands in for a missed, strictly more similar one.
+    a tied candidate never stands in for a missed, strictly more similar one
+    (see retrieval_metrics.py).
     """
     U = H * W
     N_qry = X_qry.shape[0]
@@ -491,12 +497,12 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
     inter = X_qry.dot(X_ref.T).toarray().astype(np.float64)
     union = qry_bits[:, None] + ref_bits[None, :] - inter
     tanimoto = np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
-    # the k-th best similarity of each query
-    best = -np.sort(-tanimoto, axis=1)[:, :max(KS)]
-    kth = {k: best[:, k - 1] for k in KS}
-    # per query, the reference molecules strictly more similar than the k-th one
-    n_above = {k: np.count_nonzero(tanimoto > kth[k][:, None], axis=1) for k in KS}
-    mean_top1_tanimoto = float(np.mean(best[:, 0]))
+    # per query, the k-th best similarity and the number of reference
+    # molecules strictly more similar than it
+    kth, n_above = {}, {}
+    for k in KS:
+        kth[k], n_above[k] = kth_thresholds(tanimoto, k)
+    mean_top1_tanimoto = float(np.mean(tanimoto.max(axis=1)))
 
     def score(cands_of):
         """cands_of(i): the candidate reference rows of query i (no duplicates)."""
@@ -507,9 +513,7 @@ def evaluate_tanimoto_retrieval(X_ref: sp.csr_matrix, X_qry: sp.csr_matrix,
             counts[i] = len(cands)
             sims = tanimoto[i, cands]
             for k in KS:
-                above = int(np.count_nonzero(sims > kth[k][i]))
-                tied = int(np.count_nonzero(sims == kth[k][i]))
-                recalls[k][i] = (above + min(tied, k - int(n_above[k][i]))) / k
+                recalls[k][i] = recall_at_k(sims, kth[k][i], n_above[k][i], k)
         return {
             "mean_candidates": round(float(np.mean(counts)), 1),
             "median_candidates": round(float(np.median(counts)), 1),
