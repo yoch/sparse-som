@@ -733,7 +733,8 @@ def main():
     # ---- page data ----
     print("Rendering RDKit 2D SVGs and the page...", flush=True)
     order = np.concatenate([ref_idx, qry_idx])
-    mols = {"id": [], "name": [], "phase": [], "mw": [], "logp": [], "n_bits": [], "query": [],
+    mols = {"id": [], "name": [], "phase": [], "mw": [], "logp": [], "tpsa": [], "hbd": [], "hba": [], "n_bits": [], "query": [],
+            "merged_ids": [], "merged_names": [],
             # Euclidean distance of each fingerprint to the prototype of its cell (reference map)
             "proto_dist": [round(float(d), 3) for d in np.concatenate([som0["ref_dsts"], som0["qry_dsts"]])]}
     for pos, ridx in enumerate(order):
@@ -743,6 +744,8 @@ def main():
         mols["phase"].append(int(rec["max_phase"]) if float(rec["max_phase"]).is_integer() else rec["max_phase"])
         mols["mw"].append(rec["mw"])
         mols["logp"].append(rec["logp"])
+        for key in ("tpsa", "hbd", "hba", "merged_ids", "merged_names"):
+            mols[key].append(rec[key])
         mols["n_bits"].append(rec["n_bits"])
         mols["query"].append(int(pos >= n_ref))
     nbrs = (atlas_page.neighbor_lists(tanimoto(X_ref, X_ref), KS, exclude_diagonal=True)
@@ -758,6 +761,9 @@ def main():
         check[key] = {str(r): [run["eval"][(som0["seed"], r)]["hits"][k].tolist() for k in KS] for r in RADII}
 
     mw_all = np.array(mols["mw"])
+    def pct_scale(values, step):
+        values = np.asarray(values, dtype=float)
+        return [float(np.floor(np.percentile(values, 2) / step) * step), float(np.ceil(np.percentile(values, 98) / step) * step)]
     mw_scale = [float(np.floor(np.percentile(mw_all, 2) / 50) * 50), float(np.ceil(np.percentile(mw_all, 98) / 50) * 50)]
     colors = {"som": "#257de0", "pca": "#f47230", "umap15": "#00b894", "umap50": "#f2a600"}
     curve_series = [{"label": f"SOM, radius 0–{RADII[-1]}", "color": colors["som"], "line": True, "marker": True,
@@ -973,7 +979,8 @@ def main():
         "cost": cost_rows, "cost_note_html": cost_note_html,
         "controls": [{"label": lab, **eval_res[key]} for lab, key in controls],
         "provenance_html": provenance_html,
-        "color_scales": {"mw": mw_scale},
+        "color_scales": {"mw": mw_scale, "tpsa": pct_scale(mols["tpsa"], 10), "hbd": pct_scale(mols["hbd"], 1),
+                         "hba": pct_scale(mols["hba"], 1)},
     }
     page_meta = {
         "catalogue": (f"{len(order):,} small molecules from {chembl_meta['chembl_db_version']} that reached clinical phase 3 or "

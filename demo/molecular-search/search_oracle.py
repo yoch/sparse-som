@@ -10,6 +10,12 @@ catalogue eligible, ties broken by ChEMBL ID. It checks the IDs and their
 order exactly and the scores to 1e-12, and reports how many searches have an
 identical fingerprint among their results or a tie cut at the 10th place, on
 the historical held-out queries and on the references used as queries.
+
+It also recomputes, from the same re-parsed SMILES, the descriptors the page
+shows and filters on (TPSA, H-bond donors and acceptors, through
+rdMolDescriptors, and the Bemis-Murcko scaffold, through
+MurckoScaffold.GetScaffoldForMol rather than the build's MurckoScaffoldSmiles),
+and the filtered searches the check recorded.
 """
 
 import json
@@ -17,7 +23,11 @@ import sys
 import time
 from pathlib import Path
 
+from urllib.parse import parse_qs
+
 from rdkit import Chem, DataStructs
+from rdkit.Chem import rdMolDescriptors
+from rdkit.Chem.Scaffolds import MurckoScaffold
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "molecular-common"))
@@ -67,6 +77,47 @@ def main(out_dir: Path) -> int:
     for i in qry:
         DataStructs.BulkTanimotoSimilarity(fps[int(i)], ref_fps)
     print(f"RDKit BulkTanimotoSimilarity, {len(qry)} queries x {len(ref)} references: {time.perf_counter() - t:.2f} s")
+    # descriptors and scaffold groups, recomputed
+    mols = [Chem.MolFromSmiles(r["smiles"]) for r in records]
+    d = rep["descriptors"]
+    if d["ids"] != ids:
+        bad.append("descriptor IDs")
+    tpsa = [round(rdMolDescriptors.CalcTPSA(m), 1) for m in mols]
+    hbd = [rdMolDescriptors.CalcNumHBD(m) for m in mols]
+    hba = [rdMolDescriptors.CalcNumHBA(m) for m in mols]
+    scaf = []
+    for m in mols:
+        core = MurckoScaffold.GetScaffoldForMol(m)
+        scaf.append(Chem.MolToSmiles(core, isomericSmiles=False) if core.GetNumAtoms() else "")
+    for name, want in (("tpsa", tpsa), ("hbd", hbd), ("hba", hba)):
+        diff = [ids[i] for i in range(len(ids)) if abs(d[name][i] - want[i]) > 1e-9]
+        print(f"{name}: {len(ids) - len(diff)} of {len(ids)} values agree")
+        bad += [f"{name} {x}" for x in diff]
+    page_groups, rdkit_groups = {}, {}
+    for i in range(len(ids)):
+        if (d["scaffold"][i] < 0) != (scaf[i] == ""):
+            bad.append(f"scaffold presence {ids[i]}")
+        if scaf[i]:
+            page_groups.setdefault(d["scaffold"][i], set()).add(i)
+            rdkit_groups.setdefault(scaf[i], set()).add(i)
+    same_partition = sorted(map(sorted, page_groups.values())) == sorted(map(sorted, rdkit_groups.values()))
+    print(f"scaffolds: {len(rdkit_groups)} distinct, {scaf.count('')} acyclic molecules without one; "
+          f"same grouping as the page: {same_partition}")
+    if not same_partition:
+        bad.append("scaffold grouping")
+    for f in rep.get("filtered", []):
+        q = ids.index(f["q"])
+        p = {k: v[0] for k, v in parse_qs(f["hash"].lstrip("&")).items()}
+        def keep(j):
+            return ((p.get("scaf") != "1" or not scaf[q] or scaf[j] == scaf[q])
+                    and ("tpsa" not in p or tpsa[j] <= float(p["tpsa"]))
+                    and ("hbd" not in p or hbd[j] <= float(p["hbd"])) and ("hba" not in p or hba[j] <= float(p["hba"])))
+        sims = DataStructs.BulkTanimotoSimilarity(fps[q], fps)
+        want = sorted((j for j in range(len(ids)) if j != q and keep(j)), key=lambda j: (-sims[j], ids[j]))[:K]
+        same = f["ids"] == [ids[j] for j in want] and all(abs(a - sims[j]) <= 1e-12 for a, j in zip(f["scores"], want))
+        print(f"filtered search {f['q']} {f['hash']}: {len(want)} results, {'identical' if same else 'DIFFERENT'}")
+        if not same:
+            bad.append(f"filtered {f['q']} {f['hash']}")
     ok = not bad and worst <= 1e-12 and len(rep["all"]["results"]) == len(ids)
     print("all oracle checks passed" if ok else f"FAILED: {bad[:10]} (and {max(0, len(bad) - 10)} more)")
     return 0 if ok else 1

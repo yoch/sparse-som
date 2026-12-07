@@ -107,7 +107,7 @@
 ## Reading
 
 - **Separation:** encoding chirality separates most stereoisomers that A cannot tell apart: 135 of the 141 molecules of the groups lose their identical fingerprint. It does not separate all of them in this RDKit version.
-- **Ranking:** it changes the ranking of 44 % of the molecules, mostly in the tail of low scores.
+- **Top 10:** B replaces at least one of the 10 results for 1,336 molecules (43 %), and keeps the same 10 in another order for 613 more (20 %). In the five examples set by the rule, the replaced results sit in a flat tail of low scores; this experiment did not measure where the replacements fall for the other molecules.
 - **Shared cores and scaffolds:** the changes are small and go both ways. The two β-lactam cores gain slightly; the steroid core is even; the quinolone core loses one molecule.
 - **Conclusion:** none of this shows that B is chemically better or worse. It shows what B changes. A choice between A and B would depend on whether stereoisomers should be told apart in a given use. No chemist reviewed these results.
 - **Limits:**

@@ -17,7 +17,11 @@
   .toolbar label { font-size: 0.8rem; color: var(--ink2); font-weight: 600; }
   select, input { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem; background: #fff; color: var(--ink); }
   #query { min-width: 300px; max-width: 100%; }
-  #min { width: 6.5em; }
+  #min, #tpsa, #hbd, #hba { width: 6.5em; }
+  .filters { margin-top: 8px; }
+  .filters label { font-weight: 400; }
+  .smi { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.78rem; word-break: break-all; }
+  table.acts { font-size: 0.78rem; }
   .searchbox { position: relative; }
   #suggest { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid var(--border); border-radius: 6px; margin-top: 2px; padding: 0; list-style: none; display: none; max-height: 300px; overflow-y: auto; }
   #suggest li { padding: 5px 8px; cursor: pointer; font-size: 0.84rem; }
@@ -62,6 +66,13 @@
       <select id="k"><option>1</option><option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option></select>
       <label for="min">Filter: minimum score</label>
       <input id="min" type="number" min="0" max="1" step="0.05" placeholder="none" aria-label="Minimum Tanimoto score (filter, optional)">
+    </div>
+    <div class="toolbar filters">
+      <span class="note">Filters on the other molecules (optional; they narrow the molecules compared, never change a score):</span>
+      <label><input id="scaf" type="checkbox"> same computed scaffold</label>
+      <label for="tpsa">TPSA ≤</label><input id="tpsa" type="number" min="0" step="10" placeholder="any" aria-label="Maximum TPSA in square ångströms"><span class="note">Å²</span>
+      <label for="hbd">H-bond donors ≤</label><input id="hbd" type="number" min="0" step="1" placeholder="any">
+      <label for="hba">H-bond acceptors ≤</label><input id="hba" type="number" min="0" step="1" placeholder="any">
     </div>
     <div class="msg" id="msg" role="status"></div>
   </div>
@@ -112,21 +123,44 @@ if (cat) for (const [kept, pairs] of Object.entries(D.merged)) for (const [id, n
   if (j !== undefined) { ALIAS.set(id, j); ALIAS_NAMES.push({id, name, j}); }
 }
 const aliasNote = (id, j) => `${id} has the same standardized structure as ${D.ids[j]} (${D.names[j]}): the catalogue keeps one entry, ${D.ids[j]}.`;
-const img = (j, cls) => `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(D.names[j])}" src="mol/${encodeURIComponent(D.ids[j])}.svg">`;
-const atlasHref = j => `../molecular-atlas/index.html#mol=${encodeURIComponent(D.ids[j])}`;
+const drawing = j => (D.meta.shared_drawings && D.on_atlas[j] ? D.meta.shared_drawings : "mol/") + encodeURIComponent(D.ids[j]) + ".svg";
+const img = (j, cls) => `<img ${cls ? `class="${cls}"` : ""} loading="lazy" alt="${esc(D.names[j])}" src="${drawing(j)}">`;
+const atlasHref = j => `${D.meta.atlas || "../molecular-atlas/index.html"}#mol=${encodeURIComponent(D.ids[j])}`;
+const SCAF_COUNT = new Map();
+if (cat) D.scaffold.forEach(t => { if (t >= 0) SCAF_COUNT.set(t, (SCAF_COUNT.get(t) || 0) + 1); });
+function loadScript(src, name) {
+  return new Promise((resolve, reject) => {
+    if (window[name]) return resolve(window[name]);
+    const el = document.createElement("script");
+    el.src = src;
+    el.onload = () => window[name] ? resolve(window[name]) : reject(new Error(src + " holds no data"));
+    el.onerror = () => reject(new Error(src + " could not be loaded"));
+    document.head.appendChild(el);
+  });
+}
 const chemblHref = j => `https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(D.ids[j])}/`;
 const fmt = s => s.toFixed(3);
 
-// ---------- state in the URL: #q=<ChEMBL ID>&k=<k>&min=<score> ----------
+// ---------- state in the URL: #q=<ChEMBL ID>&k=<k>[&min=<score>][&scaf=1][&tpsa=][&hbd=][&hba=] ----------
+const NUM_FILTERS = ["min", "tpsa", "hbd", "hba"];
+const numOrNull = v => v === null || v === undefined || String(v).trim() === "" ? null : Number(v);
 function readHash() {
-  const p = new URLSearchParams(location.hash.slice(1));
-  const k = parseInt(p.get("k") || "10", 10), minS = p.get("min");
-  return { id: p.get("q"), k, min: minS === null || minS === "" ? null : Number(minS) };
+  const p = new URLSearchParams(location.hash.slice(1)), st = { id: p.get("q"), k: parseInt(p.get("k") || "10", 10), scaf: p.get("scaf") === "1" };
+  for (const f of NUM_FILTERS) st[f] = numOrNull(p.get(f));
+  return st;
 }
-function hashOf(id, k, min) { return "#q=" + encodeURIComponent(id) + "&k=" + k + (min === null ? "" : "&min=" + min); }
+function fromInputs() {
+  const st = { k: +$("k").value, scaf: $("scaf").checked };
+  for (const f of NUM_FILTERS) st[f] = numOrNull($(f).value);
+  return st;
+}
+function hashOf(id, st) {
+  let h = "#q=" + encodeURIComponent(id) + "&k=" + st.k;
+  for (const f of NUM_FILTERS) if (st[f] !== null && st[f] !== undefined) h += `&${f}=${st[f]}`;
+  return h + (st.scaf ? "&scaf=1" : "");
+}
 function go(id, push) {
-  const k = +$("k").value, minS = $("min").value.trim(), min = minS === "" ? null : Number(minS);
-  const h = hashOf(id, k, min);
+  const h = hashOf(id, fromInputs());
   if (location.hash === h) render();
   else if (push) location.hash = h;            // a new molecule: a history entry
   else { history.replaceState(null, "", h); render(); }
@@ -180,8 +214,7 @@ $("query").addEventListener("keydown", e => {
 });
 $("suggest").addEventListener("mousedown", e => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pick(sugg[+li.dataset.t]); } });
 $("query").addEventListener("blur", () => setTimeout(() => { sugg = []; showSuggest(); }, 150));
-$("k").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
-$("min").addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
+for (const id of ["k", "scaf"].concat(NUM_FILTERS)) $(id).addEventListener("change", () => { const s = readHash(); if (s.id) go(s.id, false); });
 
 // ---------- rendering ----------
 function renderSelected(q) {
@@ -192,8 +225,31 @@ function renderSelected(q) {
     <div><a href="${chemblHref(q)}" target="_blank" rel="noopener">${esc(D.ids[q])}</a> on the ChEMBL site</div>
     ${merged.length ? `<div>Also stands for ${merged.map(([id, name]) => `${esc(name)} (${esc(id)})`).join(", ")}: same standardized structure, merged into this entry</div>` : ""}
     <div>Max clinical phase ${D.phase[q]} · MW ${D.mw[q]} Da · logP ${D.logp[q]} · ${cat.count(q)} fingerprint bits set</div>
+    <div>TPSA ${D.tpsa[q]} Å² · ${D.hbd[q]} H-bond donor${D.hbd[q] === 1 ? "" : "s"} · ${D.hba[q]} H-bond acceptor${D.hba[q] === 1 ? "" : "s"} <small>(computed by RDKit on the compared structure)</small></div>
+    <div>Computed Murcko scaffold: ${D.scaffold[q] < 0 ? "none (no ring)" : `shared with ${(SCAF_COUNT.get(D.scaffold[q]) - 1).toLocaleString("en")} other molecule${SCAF_COUNT.get(D.scaffold[q]) === 2 ? "" : "s"} of the catalogue`}</div>
+    ${D.series ? `<div>${D.series[q].length ? `Series: ${D.series[q].join(", ")}` : "Not in a targeted series (historical clinical profile)"}</div>` : ""}
+    <details id="structs"><summary>Source and compared structures</summary><div id="structsBody" class="note">Loading…</div></details>
+    ${D.series && D.series[q].length ? `<details id="acts"><summary>Activity rows of this extract</summary><div id="actsBody" class="note">Loading…</div></details>` : ""}
     <div>${D.on_atlas[q] ? `<a href="${atlasHref(q)}">Locate on the atlas</a> (SOM, PCA and UMAP views)` : "No position on the atlas: this molecule is not in the atlas catalogue."}</div>`;
   $("selCard").hidden = false;
+  $("structs").addEventListener("toggle", () => {
+    if (!$("structs").open) return;
+    loadScript("smiles.js", "SEARCH_SMILES").then(S => {
+      const a = S.source[q], b = S.standardized[q];
+      $("structsBody").innerHTML = `<div>Source (ChEMBL, as extracted): <span class="smi">${esc(a)}</span></div>` +
+        `<div>Compared (standardized: largest fragment, uncharged): <span class="smi">${esc(b)}</span></div>` +
+        `<div>${a === b ? "The two are written identically." : "The standardization changed the structure or its writing."} The drawing, the fingerprint and the descriptors use the compared structure.</div>`;
+    }, e => { $("structsBody").textContent = e.message; });
+  });
+  if ($("acts")) $("acts").addEventListener("toggle", () => {
+    if (!$("acts").open) return;
+    loadScript("activities.js", "SEARCH_ACTIVITIES").then(ACT => {
+      const rows = ACT[D.ids[q]] || [];
+      $("actsBody").innerHTML = `<p>${rows.length} row${rows.length === 1 ? "" : "s"}, each in its own assay context; values are not combined. pChEMBL = −log10 of the molar value.</p><div class="scroll"><table class="acts"><thead><tr>` +
+        ["Molecule", "Target", "Assay", "Type", "Relation", "Value", "Units", "pChEMBL", "Document"].map(t => `<th>${t}</th>`).join("") + `</tr></thead><tbody>` +
+        rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`;
+    }, e => { $("actsBody").textContent = e.message; });
+  });
 }
 
 function render() {
@@ -203,31 +259,46 @@ function render() {
   if (!cat.index.has(s.id) && ALIAS.has(s.id)) {
     const j = ALIAS.get(s.id);
     pendingNote = aliasNote(s.id, j);
-    history.replaceState(null, "", hashOf(D.ids[j], s.k, s.min));
+    history.replaceState(null, "", hashOf(D.ids[j], s));
     render(); return;
   }
   const q = cat.index.get(s.id);
   if (q === undefined) { fail(`${s.id} is not in this catalogue.`); $("selCard").hidden = true; $("resCard").hidden = true; return; }
   if (!Number.isInteger(s.k) || s.k < 1) { fail("The number of results must be a positive integer."); return; }
   if (s.min !== null && !(s.min >= 0 && s.min <= 1)) { fail("The minimum score must be a number from 0 to 1."); return; }
+  for (const f of ["tpsa", "hbd", "hba"]) if (s[f] !== null && !(s[f] >= 0)) { fail("A descriptor filter must be a number of at least 0."); return; }
   if ([...$("k").options].some(o => +o.value === s.k)) $("k").value = s.k;
   else { $("k").add(new Option(s.k, s.k)); $("k").value = s.k; }
-  $("min").value = s.min === null ? "" : s.min;
+  for (const f of NUM_FILTERS) $(f).value = s[f] === null ? "" : s[f];
+  $("scaf").checked = s.scaf;
   if (document.activeElement !== $("query")) $("query").value = D.names[q];
+  const scafOn = s.scaf && D.scaffold[q] >= 0;
+  if (s.scaf && !scafOn) pendingNote = (pendingNote ? pendingNote + " " : "") + "The selected molecule has no ring, so no computed scaffold: the same-scaffold filter is not applied.";
   note(pendingNote); pendingNote = "";
-  const r = SearchCore.search(cat, q, { k: s.k, min: s.min });
+  const active = [];
+  if (scafOn) active.push("same computed scaffold");
+  if (s.tpsa !== null) active.push(`TPSA ≤ ${s.tpsa} Å²`);
+  if (s.hbd !== null) active.push(`H-bond donors ≤ ${s.hbd}`);
+  if (s.hba !== null) active.push(`H-bond acceptors ≤ ${s.hba}`);
+  const keep = active.length ? (j => (!scafOn || D.scaffold[j] === D.scaffold[q]) && (s.tpsa === null || D.tpsa[j] <= s.tpsa) &&
+    (s.hbd === null || D.hbd[j] <= s.hbd) && (s.hba === null || D.hba[j] <= s.hba)) : null;
+  const r = SearchCore.search(cat, q, { k: s.k, min: s.min, keep });
   renderSelected(q);
   $("resTitle").textContent = `Most similar molecules to ${D.names[q]} in the catalogue`;
   let n = `Compared with all ${r.eligible.toLocaleString("en")} other molecules of the catalogue (only the selected entry is left out). `;
+  if (active.length) n += `Filters: ${active.join(", ")}; ${r.afterFilters.toLocaleString("en")} of them remain. `;
   if (r.min !== null) n += `Filter: score ≥ ${r.min}, met by ${r.passing.toLocaleString("en")} molecules. `;
   if (r.eligible === 0) n = "The catalogue holds no other molecule to compare with.";
+  else if (!r.afterFilters) n += "No molecule passes these filters.";
   else if (!r.results.length) n += `No molecule reaches this score; the highest is ${fmt(r.best)}.`;
   else n += `Showing the ${r.results.length === s.k ? "" : "only "}${r.results.length} highest score${r.results.length > 1 ? "s" : ""}, highest first.`;
   if (r.tiedBeyond) n += ` ${r.tiedBeyond} more molecule${r.tiedBeyond > 1 ? "s have" : " has"} the same score as the last one shown (${fmt(r.results[r.results.length - 1].score)}); among equal scores the ChEMBL ID order decided which are shown.`;
   $("resNote").textContent = n;
   let h = "";
   if (r.results.length) {
-    h = `<thead><tr><th class="num">Rank</th><th>Structure</th><th>Molecule</th><th class="num">Tanimoto</th><th class="num">Bits in common / in either</th><th>Go to</th></tr></thead><tbody>`;
+    h = `<thead><tr><th class="num">Rank</th><th>Structure</th><th>Molecule</th><th class="num">Tanimoto</th><th class="num">Bits in common / in either</th>` +
+      `<th class="num">TPSA (Å²)<br><small>selected: ${D.tpsa[q]}</small></th><th class="num">H-bond donors<br><small>selected: ${D.hbd[q]}</small></th>` +
+      `<th class="num">H-bond acceptors<br><small>selected: ${D.hba[q]}</small></th><th>Computed scaffold</th><th>Go to</th></tr></thead><tbody>`;
     let rank = 0;
     r.results.forEach((x, t) => {
       if (t === 0 || x.score !== r.results[t - 1].score) rank = t + 1;
@@ -235,7 +306,9 @@ function render() {
         `<td><a href="${chemblHref(x.j)}" target="_blank" rel="noopener">${esc(D.names[x.j])}</a><br><small>${esc(D.ids[x.j])}</small>` +
         `${x.identical ? ` <span class="badge" title="Different catalogue entry, same fingerprint bits">identical fingerprint</span>` : ""}</td>` +
         `<td class="num"><strong>${fmt(x.score)}</strong></td><td class="num">${x.inter} / ${x.union}</td>` +
-        `<td class="actions"><a href="${hashOf(x.id, s.k, s.min)}">Find its neighbors</a>` +
+        `<td class="num">${D.tpsa[x.j]}</td><td class="num">${D.hbd[x.j]}</td><td class="num">${D.hba[x.j]}</td>` +
+        `<td>${D.scaffold[x.j] < 0 ? "none (no ring)" : D.scaffold[q] >= 0 && D.scaffold[x.j] === D.scaffold[q] ? "same as selected" : "different"}</td>` +
+        `<td class="actions"><a href="${hashOf(x.id, s)}">Find its neighbors</a>` +
         `${D.on_atlas[x.j] ? `<a href="${atlasHref(x.j)}">Locate on the atlas</a>` : `<small>not on the atlas</small>`}</td></tr>`;
     });
     h += "</tbody>";
@@ -250,7 +323,7 @@ function render() {
 // ---------- definitions ----------
 if (cat) {
   const M = D.meta;
-  $("catalogue").textContent = `Catalogue: ${M.catalogue}. Source: ${M.source.database} (${M.source.release_date}), ${M.source.license}.`;
+  $("catalogue").textContent = `Catalogue${M.profile !== "historical" ? ` (profile ${M.profile})` : ""}: ${M.catalogue}. Source: ${M.source.database} (${M.source.release_date}), ${M.source.license}.`;
   $("defs").innerHTML = [
     ["Catalogue searched", `${M.catalogue}. Every molecule of it is eligible, whatever its role in the atlas benchmark (reference or held-out query).`],
     ["Standardization", M.standardization],
@@ -259,15 +332,18 @@ if (cat) {
     ["Exact", "Exhaustive comparison under this fingerprint and this score, within this catalogue: no index, sampling or preselection."],
     ["Order", M.order + ". Scores are shown with 3 decimals; equal displayed values can hide different exact scores, and the order follows the exact ones."],
     ["Filter", "The minimum score only removes results below it; it does not define a family."],
+    ["Descriptors", M.descriptors + ". They are shown and can filter the molecules compared; they are never added to the fingerprint and never change a score."],
+    ["Same computed scaffold", "Keeps the molecules whose computed Bemis-Murcko scaffold is identical to the selected molecule's. It is not a substructure search: a molecule containing the scaffold inside a larger ring system has another scaffold. A molecule without a ring has no scaffold, and two such molecules are never counted as sharing one."],
+    ["Source and compared structures", "The card shows the structure as extracted from ChEMBL and the standardized structure that is drawn, fingerprinted and compared. Entries whose standardized structures are identical are merged into one; the card lists the merged ChEMBL IDs."],
     ["Not supported", "Drawing or pasting a structure (SMILES): this page searches catalogue molecules only. Other fingerprints or scores."],
     ["Attribution", M.source.attribution + "."],
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("");
   window.addEventListener("hashchange", render);
   if (location.hash) render();
   else {
-    const ex = ["IMATINIB", "ATORVASTATIN", "PROPRANOLOL"].map(n => D.names.indexOf(n)).filter(i => i >= 0);
+    const ex = ["imatinib", "atorvastatin", "propranolol"].map(n => [n, matches(n, 1)[0]]).filter(x => x[1]);
     note("");
-    $("msg").innerHTML = ex.length ? "Examples: " + ex.map(i => `<a href="${hashOf(D.ids[i], 10, null)}">${esc(D.names[i].toLowerCase())}</a>`).join(", ") : "";
+    $("msg").innerHTML = ex.length ? "Examples: " + ex.map(([n, m]) => `<a href="${hashOf(D.ids[m.i], {k: 10})}">${esc(n)}</a>`).join(", ") : "";
   }
   stats.ready_ms = performance.now();
   const res = performance.getEntriesByType("resource").find(e => e.name.endsWith("catalogue.js"));

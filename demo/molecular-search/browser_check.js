@@ -132,6 +132,64 @@ const state = page => page.evaluate(() => ({ hash: location.hash, msg: document.
   await page.waitForTimeout(100);
   check(/not in this catalogue/.test((await state(page)).msg) && await page.evaluate(() => document.querySelector("#resCard").hidden), "an unknown ID is reported, and no result shown");
 
+  // ---- descriptor and scaffold filters (they narrow the molecules compared, never change a score) ----
+  report.descriptors = await page.evaluate(() => ({ ids: D.ids, smiles_loaded: !!window.SEARCH_SMILES,
+    tpsa: D.tpsa, hbd: D.hbd, hba: D.hba, scaffold: D.scaffold }));
+  const cells = page => page.evaluate(() => [...document.querySelectorAll("#results tbody tr")].map(tr => ({
+    id: tr.cells[2].querySelector("small").textContent, score: +tr.dataset.score,
+    tpsa: +tr.cells[5].textContent, hbd: +tr.cells[6].textContent, hba: +tr.cells[7].textContent, scaf: tr.cells[8].textContent })));
+  const inputs = page => page.evaluate(() => ({ tpsa: $("tpsa").value, hbd: $("hbd").value, hba: $("hba").value, scaf: $("scaf").checked, k: $("k").value }));
+  const picks = await page.evaluate(() => {
+    let scaf = null, acyclic = null;
+    for (let q = 0; q < cat.n && (scaf === null || acyclic === null); q++) {
+      if (scaf === null && D.scaffold[q] >= 0 && SCAF_COUNT.get(D.scaffold[q]) >= 15) scaf = q;
+      if (acyclic === null && D.scaffold[q] < 0) acyclic = q;
+    }
+    return { scaf: D.ids[scaf], scafOthers: SCAF_COUNT.get(D.scaffold[scaf]) - 1, acyclic: D.ids[acyclic] };
+  });
+  report.filtered = [];
+  const filtered = async (id, hash) => {
+    await page.evaluate(h => { location.hash = h; }, `#q=${id}&k=10${hash}`);
+    await rendered(page, id);
+    const got = await cells(page);
+    const st = await state(page);
+    report.filtered.push({ q: id, hash, ids: got.map(x => x.id), scores: got.map(x => x.score), note: st.note });
+    return { got, st };
+  };
+  let f = await filtered("CHEMBL1642", "&tpsa=60");
+  check(f.got.length === 10 && f.got.every(x => x.tpsa <= 60) && /Filters: TPSA ≤ 60 Å²; [\d,]+ of them remain/.test(f.st.note),
+    "the TPSA filter keeps molecules with TPSA ≤ 60 Å² and says how many remain");
+  check(JSON.stringify(await inputs(page)) === JSON.stringify({ tpsa: "60", hbd: "", hba: "", scaf: false, k: "10" }), "the filter is restored from the URL");
+  const unfiltered = Object.fromEntries(imatinib.map(x => [x.id, x.score]));
+  check(f.got.every(x => !(x.id in unfiltered) || unfiltered[x.id] === x.score), "a filter does not change a score");
+  f = await filtered("CHEMBL1642", "&hbd=1&hba=5");
+  check(f.got.every(x => x.hbd <= 1 && x.hba <= 5) && /H-bond donors ≤ 1, H-bond acceptors ≤ 5/.test(f.st.note), "the H-bond donor and acceptor filters combine");
+  f = await filtered(picks.scaf, "&scaf=1");
+  check(f.got.length === 10 && f.got.every(x => x.scaf === "same as selected") &&
+    new RegExp(`same computed scaffold; ${picks.scafOthers.toLocaleString("en")} of them remain`).test(f.st.note),
+    `the same-scaffold filter keeps the ${picks.scafOthers} other molecules with the scaffold of ${picks.scaf}`);
+  f = await filtered(picks.acyclic, "&scaf=1");
+  check(/no ring, so no computed scaffold: the same-scaffold filter is not applied/.test((await state(page)).msg) && !/Filters:/.test(f.st.note) && f.got.length === 10,
+    `an acyclic molecule (${picks.acyclic}) shares no empty scaffold: the filter is not applied, and the page says so`);
+  f = await filtered("CHEMBL1642", "&tpsa=0&hbd=0");
+  check(f.got.length === 0 ? /No molecule passes these filters/.test(f.st.note) : f.got.every(x => x.tpsa === 0 && x.hbd === 0), "very narrow filters give a stated result");
+  await page.evaluate(() => { location.hash = "#q=CHEMBL1642&k=10&tpsa=-1"; });
+  await page.waitForTimeout(100);
+  check(/at least 0/.test((await state(page)).msg), "a negative descriptor filter is refused");
+  report.filter_picks = picks;
+
+  // ---- source and compared structures, loaded on demand ----
+  await page.evaluate(() => { location.hash = "#q=CHEMBL1642&k=10"; });
+  await rendered(page, "CHEMBL1642");
+  check(!(await page.evaluate(() => !!window.SEARCH_SMILES)), "the structures are not loaded before they are asked for");
+  await page.click("#structs summary");
+  await page.waitForFunction(() => /Source \(ChEMBL/.test(document.querySelector("#structsBody").textContent));
+  const sm = await page.evaluate(() => ({ text: document.querySelector("#structsBody").textContent, src: SEARCH_SMILES.source[cat.index.get("CHEMBL1642")],
+    std: SEARCH_SMILES.standardized[cat.index.get("CHEMBL1642")], n: SEARCH_SMILES.source.length }));
+  check(sm.n === 3073 && sm.text.includes(sm.src) && sm.text.includes(sm.std), "the card shows the source and the compared SMILES of the selected entry");
+  check(sm.src !== sm.std ? /changed the structure or its writing/.test(sm.text) : /written identically/.test(sm.text), "and says whether the standardization changed them");
+  report.structures = { CHEMBL1642: { source: sm.src, standardized: sm.std } };
+
   // observable update time for one search
   await page.evaluate(() => { location.hash = "#q=CHEMBL1642&k=10"; });
   await page.waitForFunction(() => window.searchStats.last && window.searchStats.last.q === "CHEMBL1642");
@@ -153,6 +211,43 @@ const state = page => page.evaluate(() => ({ hash: location.hash, msg: document.
   check((await nav.page.evaluate(() => location.hash)).startsWith("#q=" + imatinib[0].id), "and the search opens on it");
   check(nav.errors.length === 0, "no console error across the two demos: " + JSON.stringify(nav.errors));
   await nav.page.close();
+
+  // ---- exploratory profile, when built next to the historical one ----
+  const expUrl = base + "molecular-search/exploratory/index.html";
+  const head = await (await browser.newContext()).request.get(expUrl).catch(() => null);
+  if (head && head.ok()) {
+    const ex = await open(browser, expUrl, { width: 1280, height: 900 });
+    const info = await ex.page.evaluate(() => {
+      const withActs = D.ids.findIndex((id, i) => D.series[i].length && !D.on_atlas[i]);
+      const histSeries = D.ids.findIndex((id, i) => D.series[i].length && D.on_atlas[i]);
+      return { n: cat.n, profile: D.meta.profile, withActs: D.ids[withActs], histSeries: histSeries >= 0 ? D.ids[histSeries] : null,
+               newCount: D.on_atlas.filter(x => !x).length };
+    });
+    check(info.profile === "exploratory-v1" && info.n > 3073, `the exploratory profile loads (${info.n} molecules, ${info.newCount} new)`);
+    await ex.page.evaluate(id => { location.hash = "#q=" + id + "&k=10"; }, info.withActs);
+    await rendered(ex.page, info.withActs);
+    const props = await ex.page.evaluate(() => document.querySelector("#props").textContent);
+    check(/Series: (ABL1|BACE1|HMGCR)/.test(props) && /not in the atlas catalogue/.test(props), `a series molecule (${info.withActs}) shows its series and has no atlas position`);
+    check(!(await ex.page.evaluate(() => !!window.SEARCH_ACTIVITIES)), "the activities are not loaded before they are asked for");
+    await ex.page.click("#acts summary");
+    await ex.page.waitForFunction(() => /each in its own assay context/.test(document.querySelector("#actsBody").textContent));
+    const acts = await ex.page.evaluate(id => ({ rows: document.querySelectorAll("#actsBody tbody tr").length, cols: document.querySelectorAll("#actsBody thead th").length,
+      want: (SEARCH_ACTIVITIES[id] || []).length }), info.withActs);
+    check(acts.rows === acts.want && acts.rows > 0 && acts.cols === 9, `its ${acts.rows} activity rows are listed one by one, with their context`);
+    const img = await ex.page.evaluate(() => [...document.querySelectorAll("#results img")].map(i => i.complete && i.naturalWidth > 0));
+    check(img.length === 10 && img.every(Boolean), "the drawings of the results load, historical and new");
+    const atlasLinks = await ex.page.evaluate(() => [...document.querySelectorAll("#results .actions a")].filter(a => /atlas/.test(a.textContent)).map(a => a.getAttribute("href")));
+    check(atlasLinks.every(h => h.startsWith("../../molecular-atlas/index.html#mol=")), "its atlas links lead to the atlas");
+    if (info.histSeries) {
+      await ex.page.evaluate(id => { location.hash = "#q=" + id + "&k=10"; }, info.histSeries);
+      await rendered(ex.page, info.histSeries);
+      check(/Series:/.test(await ex.page.evaluate(() => document.querySelector("#props").textContent)), `a historical molecule in a series (${info.histSeries}) shows it`);
+    }
+    report.exploratory = info;
+    await ex.page.screenshot({ path: path.join(outDir, "search_exploratory.png"), fullPage: true });
+    check(ex.errors.length === 0, "no console error on the exploratory profile: " + JSON.stringify(ex.errors));
+    await ex.page.close();
+  } else console.log("     (no exploratory profile next to this page: not checked)");
 
   // ---- small screen ----
   const m = await open(browser, page_url + "#q=CHEMBL1642&k=10", { width: 390, height: 844 });
