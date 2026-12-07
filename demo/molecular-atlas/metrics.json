@@ -28,9 +28,9 @@
     "rN": 0.5,
     "std": 0.3,
     "threads": 2,
-    "train_time_s": 0.236,
-    "wall_time_s": 0.246,
-    "peak_rss_mb": 10.1,
+    "train_time_s": 0.288,
+    "wall_time_s": 0.3,
+    "peak_rss_mb": 10.2,
     "peak_rss_scope": "sparse-bsom process only (VmHWM)",
     "machine": "Linux x86_64, 4 CPUs",
     "occupied_cells": 176,
@@ -53,78 +53,78 @@
     "n_reference": 2458,
     "n_queries": 615,
     "mean_true_top1_tanimoto": 0.5159,
-    "recall_ties": "a candidate counts when its Tanimoto similarity is at least the k-th best (at most k)",
+    "recall_ties": "candidates strictly more similar than the k-th neighbor count one each; candidates tied with it fill the remaining places",
     "bsom_winning_cell": {
       "mean_candidates": 18.3,
       "median_candidates": 17.0,
       "cand_frac_pct": 0.74,
       "recall@1": 63.74,
-      "recall@5": 50.37,
-      "recall@10": 42.65
+      "recall@5": 50.11,
+      "recall@10": 42.5
     },
     "bsom_win_plus_4nbr": {
       "mean_candidates": 75.5,
       "median_candidates": 76.0,
       "cand_frac_pct": 3.07,
       "recall@1": 72.68,
-      "recall@5": 62.93,
-      "recall@10": 55.92
+      "recall@5": 62.7,
+      "recall@10": 55.72
     },
     "bsom_win_plus_8nbr": {
       "mean_candidates": 131.3,
       "median_candidates": 134.0,
       "cand_frac_pct": 5.34,
       "recall@1": 76.75,
-      "recall@5": 69.3,
-      "recall@10": 63.69
+      "recall@5": 68.98,
+      "recall@10": 63.38
     },
     "shuffled_win_plus_4nbr": {
       "mean_candidates": 72.66,
       "median_candidates": 72.04,
       "cand_frac_pct": 2.96,
       "recall@1": 64.6,
-      "recall@5": 51.61,
-      "recall@10": 44.09
+      "recall@5": 51.34,
+      "recall@10": 43.93
     },
     "shuffled_win_plus_8nbr": {
       "mean_candidates": 127.1,
       "median_candidates": 126.86,
       "cand_frac_pct": 5.17,
       "recall@1": 65.34,
-      "recall@5": 52.72,
-      "recall@10": 45.38
+      "recall@5": 52.45,
+      "recall@10": 45.21
     },
     "kmeans_winning_cluster": {
       "mean_candidates": 71.5,
       "median_candidates": 50.0,
       "cand_frac_pct": 2.91,
       "recall@1": 67.15,
-      "recall@5": 58.83,
-      "recall@10": 50.52
+      "recall@5": 58.5,
+      "recall@10": 50.23
     },
     "kmeans_top2_centroids": {
       "mean_candidates": 162.2,
       "median_candidates": 167.0,
       "cand_frac_pct": 6.6,
       "recall@1": 79.51,
-      "recall@5": 71.41,
-      "recall@10": 64.16
+      "recall@5": 71.09,
+      "recall@10": 63.85
     },
     "kmeans_top5_centroids": {
       "mean_candidates": 416.1,
       "median_candidates": 427.0,
       "cand_frac_pct": 16.93,
       "recall@1": 89.27,
-      "recall@5": 83.28,
-      "recall@10": 78.46
+      "recall@5": 82.99,
+      "recall@10": 77.95
     },
     "pca2d_win_plus_8nbr": {
       "mean_candidates": 125.6,
       "median_candidates": 124.0,
       "cand_frac_pct": 5.11,
       "recall@1": 56.1,
-      "recall@5": 43.67,
-      "recall@10": 38.23
+      "recall@5": 43.25,
+      "recall@10": 37.93
     }
   }
 }
