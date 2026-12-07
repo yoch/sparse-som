@@ -130,3 +130,32 @@ def test_exploratory_profile_accounts_for_every_fetched_molecule_and_activity(ex
     assert all(data["series"][pos[k]] for k in acts)
     info = json.loads((exploratory / "build_info.json").read_text())["exploratory"]
     assert info["dropped"] == 0 and info["added"] == len(data["ids"]) - 3073
+
+
+def test_exploratory_aliases_are_clean_and_resolve(built, exploratory):
+    """No entry lists itself or an alias twice; every fetched ID resolves to one kept entry."""
+    hist, data = load(built), load(exploratory)
+    ids = set(data["ids"])
+    for kept, pairs in data["merged"].items():
+        alias_ids = [m[0] for m in pairs]
+        assert kept not in alias_ids, f"{kept} lists itself as an alias"
+        assert len(alias_ids) == len(set(alias_ids)), f"{kept} lists an alias twice"
+        assert not set(alias_ids) & ids, f"{kept} lists a catalogue ID as an alias"
+    every_alias = [m[0] for pairs in data["merged"].values() for m in pairs]
+    assert len(every_alias) == len(set(every_alias)), "an alias is listed under two entries"
+    # the historical aliases are unchanged; examples from the review
+    for kept, pairs in hist["merged"].items():
+        assert data["merged"][kept][:len(pairs)] == pairs
+    assert data["merged"]["CHEMBL1642"] == [["CHEMBL941", "IMATINIB"]]
+    assert data["merged"]["CHEMBL1144"] == [["CHEMBL690", "PRAVASTATIN SODIUM"]]
+    # every fetched ID resolves to a kept entry, which carries its series
+    resolve = {i: i for i in data["ids"]} | {m[0]: kept for kept, pairs in data["merged"].items() for m in pairs}
+    pos = {cid: i for i, cid in enumerate(data["ids"])}
+    with open(build_search.EXPERIMENTS / "exploratory_v1_series.tsv", encoding="utf-8") as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            assert r["series"] in data["series"][pos[resolve[r["chembl_id"]]]]
+    # the counts of the catalogue are unchanged: 785 fetched = 767 added + 17 historical + 1 duplicate among the new
+    info = json.loads((exploratory / "build_info.json").read_text())["exploratory"]
+    assert info["fetched_molecules"] == 785 and info["added"] == 767 and info["merged_into_historical"] == 17
+    assert info["standardization"]["duplicates_removed"] == 18
+    assert info["aliases_added"] == len(every_alias) - sum(len(p) for p in hist["merged"].values())

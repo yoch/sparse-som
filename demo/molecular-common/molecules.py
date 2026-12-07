@@ -77,7 +77,12 @@ def standardize_rows(rows, seen_smiles=None):
     raw_smiles), standardized, filtered and deduplicated. ``seen_smiles`` maps
     the standardized SMILES already in a catalogue to their record: a row with
     one of these structures is merged into that record instead of added.
-    The mapping is updated with the new records."""
+    The mapping is updated with the new records.
+
+    ``duplicates_removed`` counts the rows whose structure was already there.
+    A row adds its ID to ``merged_ids`` (and its name to ``merged_names``) only
+    if that ID is not the kept record's own ID and not already listed: a
+    record never lists itself, and lists each alias once."""
     lfc = rdMolStandardize.LargestFragmentChooser()
     uncharger = rdMolStandardize.Uncharger()
     fgen = fingerprint_generator()
@@ -116,9 +121,13 @@ def standardize_rows(rows, seen_smiles=None):
 
         std_smi = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
         if std_smi in seen_smiles:
+            # a structure already in the catalogue: counted as a duplicate; its ID becomes an alias of the
+            # kept record only if it is neither that record's own ID nor one of its aliases already
             dup_removed += 1
-            seen_smiles[std_smi]["merged_ids"].append(cid)
-            seen_smiles[std_smi]["merged_names"].append(name or cid)
+            kept = seen_smiles[std_smi]
+            if cid != kept["chembl_id"] and cid not in kept["merged_ids"]:
+                kept["merged_ids"].append(cid)
+                kept["merged_names"].append(name or cid)
             continue
 
         fp = fgen.GetFingerprint(mol)

@@ -64,6 +64,7 @@ def exploratory_records(historical, seen):
             e["series"].append(r["series"])
     hist_ids = {r["chembl_id"] for r in historical}
     before = {smi: rec["chembl_id"] for smi, rec in seen.items()}
+    aliases_before = sum(len(rec["merged_ids"]) for rec in seen.values())
     ordered = [rows[k] for k in sorted(rows)]
     new, stats = mol.standardize_rows(ordered, seen_smiles=seen)
     # where each fetched ID ended: kept as itself, merged into a historical or a new record, or dropped
@@ -86,7 +87,10 @@ def exploratory_records(historical, seen):
                 acts.setdefault(k, []).append([a["molecule_chembl_id"], a["target_chembl_id"], a["assay_chembl_id"],
                                                a["standard_type"], a["standard_relation"], a["standard_value"],
                                                a["standard_units"], a["pchembl_value"], a["document_chembl_id"]])
+    # duplicates_removed counts the fetched rows whose structure was already in the catalogue; aliases_added
+    # counts the IDs that were not yet known for it (neither the kept ID nor one of its aliases)
     counts = {"fetched_molecules": len(rows), "standardization": stats,
+              "aliases_added": sum(len(rec["merged_ids"]) for rec in seen.values()) - aliases_before,
               "merged_into_historical": sum(1 for c, k in kept_as.items() if k in hist_ids),
               "added": len(new), "dropped": len(rows) - len(kept_as),
               "by_series": {n: sum(1 for e in rows.values() if n in e["series"]) for n in ("ABL1", "BACE1", "HMGCR")}}

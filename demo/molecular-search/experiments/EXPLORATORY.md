@@ -73,6 +73,7 @@ The same standardization as the historical profile was applied (`build_search.py
 - 785 molecules fetched; none failed to parse or fell outside the size filters.
 - 17 have the standardized structure of a historical molecule. The historical entry is kept and marked as a series member, for example imatinib (`CHEMBL1642`) in ABL1.
 - 1 is a duplicate of another fetched molecule.
+- **IDs and aliases.** A fetched ID that is already the ID of the kept historical entry, or already one of its merged IDs, adds no alias. Example: `CHEMBL690` was already merged into pravastatin `CHEMBL1144`. Of the 18 duplicates of structure, one adds a new merged ID, from the duplicate among the fetched molecules (`aliases_added` in `build_info.json`). A first build at `c5b3998` listed 11 entries as their own alias and repeated an alias in 6; the counts above were already right.
 - **767 molecules are added.** The profile holds 3,840 molecules, against 3,073 in the historical profile.
 - **Series members after deduplication:** ABL1 300 (7 historical), BACE1 300 (0 historical), HMGCR 183 (9 historical).
 
