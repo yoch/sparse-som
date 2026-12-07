@@ -170,6 +170,12 @@ const readSelection = page => page.evaluate(() => {
   await d2.page.waitForTimeout(100);
   check(await d2.page.evaluate(id => M.id[selected] === id, valid) && /NOT_AN_ID_EITHER is not in this catalogue/.test(await d2.page.textContent("#msg")),
     "a later change to an unknown ID is reported and keeps the selection");
+  // back to the address of the molecule still selected: the error message must not stay
+  await d2.page.evaluate(id => { location.hash = "#mol=" + encodeURIComponent(id); }, valid);
+  await d2.page.waitForTimeout(100);
+  const back = await d2.page.evaluate(() => ({ id: M.id[selected], msg: document.querySelector("#msg").textContent }));
+  check(back.id === valid && /^Located /.test(back.msg) && back.msg.includes(valid) && !/not in this catalogue/.test(back.msg),
+    `going back to the address of the selected molecule replaces the error message ("${back.msg}")`);
   check(d2.errors.length === 0, "no console error across these changes");
   await d2.page.close();
 
