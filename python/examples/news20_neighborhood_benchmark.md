@@ -52,6 +52,8 @@ Values are given as the median over runs, with the range in brackets. The winnin
 
 [`news20_neighborhood_benchmark.json`](news20_neighborhood_benchmark.json) holds every per-run value of this run, with its parameters, thread settings and provenance. Timings and peak RSS vary between machines and runs; the accuracies and candidate counts do not change between runs on this machine.
 
+Across platforms, the CI quick run (8×8, split 42, 5 permutations) gives identical `BSom` results on Linux, macOS and Windows. The scikit-learn K-means results differ slightly on macOS: 13.49 % instead of 13.43 % for the 4 nearest centroids, document vote. Small differences in the K-means rows on another platform are therefore expected.
+
 ## Results
 
 ### `8×8`, 9 runs (splits 42 / 43 / 44 × initialization seeds 11 / 22 / 33)
