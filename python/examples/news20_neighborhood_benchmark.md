@@ -16,25 +16,41 @@
   - `KMeans` (Lloyd);
   - `MiniBatchKMeans` (`batch_size=1024`).
 - **Training:** 8 epochs for `BSom`, at most 8 iterations for the K-means methods. `BSom` uses the default linear radius schedule, from `r0 = min(H, W) / 2` (4 on the `8×8` map) at the first epoch to `rN = 0.5` at the last.
+  - `max_iter=8` is only a cap. `KMeans` ran all 8 iterations in every run.
+  - `MiniBatchKMeans` stopped before the cap, on its own criteria, in 8 of the nine 8×8 runs: 5, 4, 5, 4, 7, 5, 6, 8 and 5 iterations.
+  - The results describe this configuration, not converged K-means.
 - **Calibration:** training labels give each cell its per-class document counts.
 - **Neighbors, with the winning cell masked:**
   - `BSom`: the edge-sharing grid cells, at most 4 on the planar grid and exactly 4 on the toroidal one;
-  - K-means: the `m` nearest other centroids of the winning centroid, for `m = 1…6`.
+  - K-means: the `m` nearest other centroids of the winning centroid, for `m = 1…6`. These centroids depend only on the winning centroid, not on the query. This is a static navigation graph, like the map grid: the benchmark does not compare the map with a search that picks clusters by their distance to each query.
 - **Two votes:**
-  - **document vote:** the training label counts are summed over the neighbor cells;
-  - **cell vote:** each occupied neighbor cell votes once for its majority class. With 4 neighbors this vote is tied for many queries (44–90 % of them, depending on the map). Ties are broken by the document counts of the tied classes, then by the lowest class index.
+  - **document vote**, the main result: the training label counts are summed over the neighbor cells;
+  - **cell vote:** each occupied neighbor cell votes once for its majority class.
+    - With 4 neighbors this vote is tied for 44–90 % of the queries, depending on the map.
+    - Ties are broken by the document counts of the tied classes, then by the lowest class index.
+    - It is therefore a hybrid vote, often decided by the document counts. It is not an independent, fully unweighted check of the document vote.
 - **Empty neighborhoods:** a query whose neighbors hold no training document counts as an error.
 - **Shuffled control:** the same `BSom` cells are placed at random on the grid, averaged over 100 placements per run.
 - **Candidate-matched comparison:** per run, `BSom` is compared with the two K-means neighborhoods whose mean candidate counts bracket its own: `m_lo`, the largest `m` with fewer candidates, and `m_hi`, the smallest `m` with more. Both comparisons use the same split and initialization. The tables give the number of runs `BSom` wins.
+  - The budgets match on average over the queries, not query by query: the number of candidates varies with the winning cell or cluster in both methods.
+  - Beating both bounds also means beating any random mix of `m_lo` and `m_hi` tuned to the same expected mean budget. The accuracy of such a mix lies between the two.
 
 Values are given as the median over runs, with the range in brackets. The winning-cell column gives each method's accuracy once, in its first row.
 
+**Replications.** The nine 8×8 runs are 3 stratified splits of the same corpus × 3 initializations. Their training and test sets overlap, so they are not independent experiments. A count such as "9/9" describes these runs; it is not a significance test.
+
 ## Environment
 
-- Linux x86_64 with 4 CPUs, `OMP_NUM_THREADS=2`.
-- Python 3.13.18, `sparse_som` 0.6.2, `numpy` 2.5.5, `scipy` 1.18.1, `scikit-learn` 1.9.1.
-- Full benchmark: 80.6 s.
-- Peak RSS of **the whole Python process** (dataset, scikit-learn models and every run): 457 MiB.
+- Linux x86_64 with 4 CPUs, `OMP_NUM_THREADS=2` and `OPENBLAS_NUM_THREADS=2`.
+- Python 3.13.18, `numpy` 2.5.5, `scipy` 1.18.1, `scikit-learn` 1.9.1.
+- `sparse_som` engine: pip install from commit `054ce4f` (master, the base of this benchmark), which pip records. Its `__version__` is 0.6.2, but it is **not** the 0.6.2 release (see [Run](#run)).
+- Script: commit `f1f899a`.
+- Full benchmark: 91.6 s.
+- Peak RSS of **the whole Python process** (dataset, scikit-learn models and every run): 459 MiB.
+  - Measured on Linux (`ru_maxrss` in KiB). The script converts the macOS value, which is in bytes.
+  - Elsewhere, Windows included, the value is reported as unavailable.
+
+[`news20_neighborhood_benchmark.json`](news20_neighborhood_benchmark.json) holds every per-run value of this run, with its parameters, thread settings and provenance. Timings and peak RSS vary between machines and runs; the accuracies and candidate counts do not change between runs on this machine.
 
 ## Results
 
@@ -80,7 +96,8 @@ Paired wins of the planar `BSom` against `KMeans`, document vote:
 
 - **The visible neighborhood carries class information on held-out documents.**
   - On `8×8` and `12×12` maps, the masked `BSom` neighbors keep 19–31 % document-vote accuracy, against about 4 % for the same cells shuffled on the grid.
-  - With a similar number of candidate documents, they beat the nearest K-means centroids. The planar map wins all 9 paired runs against both bracketing K-means neighborhoods.
+  - With a similar mean number of candidate documents, they beat the K-means centroids nearest to the winning centroid. The planar map wins all 9 paired runs against both bracketing K-means neighborhoods, for both votes.
+  - This compares two static navigation graphs on overlapping splits of one corpus. It does not show that the map beats a query-driven choice of clusters, nor that the gap generalizes beyond news20.
 - **The spread across runs is large.** The planar `8×8` map ranges from 16.0 % to 29.9 %; one initialization (seed 11 on split 42) gives the highest value. The medians alone hide this, and two medians that happen to be equal (19.36 % for the 3 baseline runs and for all 9 runs) are not a sign of stability.
 - **Small maps lose the advantage.** On `6×6`, with about 1,200 candidates per query, `KMeans` at `m=2` (10.29 %) is as good as the planar `BSom` (10.13 %), and the toroidal map is lower (8.10 %). Each grid cell then covers about 3 % of the corpus, and the neighborhood mixes several topics.
 - **Planar and toroidal maps are close.** With the cell-vote ties broken, neither grid is consistently ahead: the toroidal map's median is higher on `8×8` (20.14 % vs 18.23 %), lower on `12×12` (27.20 % vs 31.60 %), and its per-run results overlap the planar ones.
@@ -88,10 +105,33 @@ Paired wins of the planar `BSom` against `KMeans`, document vote:
 
 ## Run
 
+The benchmark needs the `sparse_som` engine of this repository at the commit of the script or later. The 0.6.2 release on PyPI (tag `0.6.2`, commit `51a766b`) is too old: its `BSom` takes neither `seed` nor `toroidal`, although the development version also reports `0.6.2`. The script checks this and stops with the install command.
+
+1. Check out the commit to test. The results above use script `f1f899a` and engine `054ce4f`.
+2. Install the engine from that checkout, with the dependencies: Python ≥ 3.9, a C++11 compiler (with OpenMP for multithreading), `numpy`, `scipy` and `scikit-learn`. The versions above are the tested ones.
+
+   ```bash
+   python3 -m pip install ./python scikit-learn threadpoolctl
+   ```
+
+3. Run the benchmark with that installation, outside `python/` so that the installed package is imported:
+
+   ```bash
+   OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 python3 python/examples/news20_neighborhood_benchmark.py --json out.json  # full (about 90 s)
+   python3 python/examples/news20_neighborhood_benchmark.py --quick                                                  # 8x8, split 42 only
+   python3 python/examples/news20_neighborhood_benchmark.py --quick --shuffles 5                                     # smoke test, as in CI
+   ```
+
+The JSON output records the path and version of the imported `sparse_som`, under `env.engine_provenance`. A local install (`pip install ./python`) records only a path, so the engine commit stays `null`. The script's own commit (`env.script_revision`) does not identify the compiled engine. To record the engine commit as well, install it from git:
+
 ```bash
-python3 python/examples/news20_neighborhood_benchmark.py                  # full benchmark (about 80 s with 2 threads)
-python3 python/examples/news20_neighborhood_benchmark.py --quick          # 8x8, split 42 only
-python3 python/examples/news20_neighborhood_benchmark.py --json out.json  # also write every per-run value
+python3 -m pip install "git+https://github.com/yoch/sparse-som@<commit>#subdirectory=python"
 ```
 
-The script needs `scikit-learn` in addition to `sparse_som`. Set `OMP_NUM_THREADS` to fix the thread count of both libraries.
+Set `OMP_NUM_THREADS` (`sparse_som` and scikit-learn) and `OPENBLAS_NUM_THREADS` (BLAS) to fix the thread counts. The JSON records both and the thread pools that `threadpoolctl` sees.
+
+The helper tests run in CI with a quick run on Linux, macOS and Windows:
+
+```bash
+python3 -m pytest python/examples/test_news20_neighborhood_benchmark.py
+```
