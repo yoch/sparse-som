@@ -9,8 +9,16 @@ name: wheels
 #
 # Runs on a release tag, by hand on the commit to release, and on pull
 # requests that change the packaging or the package's code. A tag must equal
-# the package's __version__. Nothing is published: the `dist`
-# artifact holds the sdist and the wheels, with their SHA-256 sums.
+# the package's __version__. The `dist` artifact holds the sdist and the
+# wheels, with their SHA-256 sums.
+#
+# On a tag only, `publish` uploads that artifact to PyPI by trusted
+# publishing (OIDC, no token stored here) and `github-release` creates the
+# GitHub release with the same files and the tag's CHANGELOG section. Both
+# wait in the `pypi` environment: give it required reviewers in the
+# repository settings, and approve once release-platforms.yml is green on
+# the tagged commit. PyPI must list this repository, this workflow file and
+# the `pypi` environment as a trusted publisher of sparse-som.
 on:
   push:
     tags: ["*"]
@@ -128,7 +136,7 @@ jobs:
         run: python -W error::SyntaxWarning -m pytest -q -p no:cacheprovider --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
 
   dist:
-    name: dist (sdist and wheels, not published)
+    name: dist (sdist and wheels)
     needs: [sdist, wheels, clean-install]
     runs-on: ubuntu-latest
     steps:
@@ -147,3 +155,51 @@ jobs:
           name: dist
           path: dist/*
           if-no-files-found: error
+
+  publish:
+    name: publish to PyPI
+    needs: [dist]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sparse-som/${{ github.ref_name }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Check the sums, keep only distributions
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS
+          rm SHA256SUMS
+          ls -l
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub release
+    needs: [publish]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Create the release from the CHANGELOG section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          awk -v h="## ${TAG}" '$0 == h {on = 1; next} on && /^## / {exit} on' \
+            CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "${TAG}" --verify-tag --title "${TAG}" \
+            --notes-file notes.md dist/*
