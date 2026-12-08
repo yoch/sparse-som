@@ -38,9 +38,10 @@ Protocol:
   6. Extensions: multiple stratified splits (seeds 42, 43, 44) and map sizes
      (6x6, 8x8, 12x12).
 
-The benchmark needs the sparse_som engine of this checkout, not the 0.6.2
-release on PyPI (its BSom has no ``seed`` or ``toroidal`` argument). From the
-repository root:
+The benchmark needs sparse_som 0.7.0 or later: the 0.6.2 release on PyPI is
+too old (its BSom has no ``seed`` or ``toroidal`` argument). Install the engine
+of this checkout, or ``pip install "sparse-som>=0.7"``. From the repository
+root:
 
     python3 -m pip install ./python scikit-learn
     python3 python/examples/news20_neighborhood_benchmark.py
@@ -113,8 +114,8 @@ def check_engine():
         BSom(1, 1, 1, seed=0, toroidal=True)
     except TypeError as e:
         sys.exit(f"sparse_som {sparse_som.__version__} from {sparse_som.__file__} is too old "
-                 f"for this benchmark (BSom needs seed and toroidal: {e}). Install the engine "
-                 f"of this checkout: python3 -m pip install {REPO_ROOT / 'python'}")
+                 f"for this benchmark (BSom needs seed and toroidal: {e}). Install sparse-som 0.7.0 or "
+                 f"later, or the engine of this checkout: python3 -m pip install {REPO_ROOT / 'python'}")
 
 
 def git_revision(path: Path):
