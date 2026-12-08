@@ -5,3 +5,22 @@ requires = [
     "numpy>=1.26",
 ]
 build-backend = "setuptools.build_meta"
+
+# Binary wheels (wheels.yml): Linux first (#31). Other platforms install
+# from the sdist. The test runs in cibuildwheel's own environment; wheels.yml
+# tests the wheels again in clean containers without a compiler.
+[tool.cibuildwheel]
+build = ["cp39-*", "cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*"]
+skip = ["*-musllinux_*"]
+build-verbosity = 1
+test-requires = ["pytest", "scipy", "scikit-learn"]
+test-command = [
+    "python -W error::SyntaxWarning -m pytest -q -p no:cacheprovider --import-mode=importlib {package}/tests.py",
+    "python {package}/ci/check_wheel.py",
+]
+
+[tool.cibuildwheel.linux]
+# no debug information in the extension (the symbols stay)
+environment = { LDFLAGS = "-Wl,--strip-debug" }
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"

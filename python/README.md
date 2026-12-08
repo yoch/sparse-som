@@ -23,6 +23,15 @@ classical one on very sparse datasets (time complexity depends on non-zero value
 pip install sparse-som
 ```
 
+**Binary wheels** (from version 0.7.0) cover Linux x86_64 and aarch64 with glibc 2.28 or later
+(manylinux_2_28: for example Debian 10, Ubuntu 20.04, RHEL 8 and later) and CPython 3.9 to 3.14.
+They need no compiler: the OpenMP runtime (GCC's libgomp) is bundled in the wheel, and the
+SIMD kernels (AVX2, AVX-512) are selected at run time. They work with numpy 1.x and 2.x.
+
+Elsewhere (macOS, Windows, musl-based Linux such as Alpine, other Python versions), `pip`
+builds the package from the source distribution, as below. To force a source build on Linux:
+`pip install --no-binary sparse-som sparse-som`.
+
 Building from source requires a C++11 compiler; `pip` installs the build requirements
 (Cython 3, numpy) itself, see `pyproject.toml`. OpenMP is used when the compiler supports it
 (GCC, LLVM clang, MSVC); otherwise the package is built without parallelism, with a warning.

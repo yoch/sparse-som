@@ -40,7 +40,8 @@ No install required.
 #### Python
 
 To install the python version, simply run `pip install sparse-som`.
-It is built from source: see the Python package's README for the compiler and OpenMP requirements.
+On Linux (x86_64, aarch64), `pip` installs a binary wheel that needs no compiler (from version 0.7.0).
+Elsewhere it builds from source: see the Python package's README for the platforms covered, and for the compiler and OpenMP requirements.
 
 
 ## Usage

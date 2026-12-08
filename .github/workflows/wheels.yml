@@ -1,0 +1,135 @@
+name: wheels
+
+# Binary wheels for Linux (#31): manylinux_2_28, x86_64 and aarch64, CPython
+# 3.9 to 3.14, with the OpenMP runtime (libgomp) bundled by auditwheel. Each
+# wheel runs the test suite in cibuildwheel, then again after a plain
+# `pip install` in python:*-slim containers, which have no compiler. Other
+# platforms install from the sdist, tested in tests.yml and
+# release-platforms.yml.
+#
+# Runs on a release tag, by hand on the commit to release, and on pull
+# requests that change the packaging. Nothing is published: the `dist`
+# artifact holds the sdist and the wheels, with their SHA-256 sums.
+on:
+  push:
+    tags: ["*"]
+  pull_request:
+    paths:
+      - ".github/workflows/wheels.yml"
+      - "python/pyproject.toml"
+      - "python/setup.py"
+      - "python/MANIFEST.in"
+      - "python/ci/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    name: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build the sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --sdist --outdir dist python
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    name: wheels / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      # configuration: [tool.cibuildwheel] in python/pyproject.toml
+      - uses: pypa/cibuildwheel@v4.3.5
+        with:
+          package-dir: python
+          output-dir: wheelhouse
+        env:
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  # A user's install: pip, a binary wheel, no compiler on the machine.
+  clean-install:
+    name: install / ${{ matrix.arch }} / Python ${{ matrix.python }}${{ matrix.numpy != 'numpy' && format(' / {0}', matrix.numpy) || '' }}
+    needs: wheels
+    runs-on: ${{ matrix.runner }}
+    container: python:${{ matrix.python }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64]
+        runner: [ubuntu-latest]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        numpy: ["numpy"]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            python: "3.12"
+            numpy: "numpy<2"
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            python: "3.9"
+            numpy: "numpy"
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            python: "3.14"
+            numpy: "numpy"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: wheelhouse
+      - name: Install the dependencies, then the wheel (binaries only, no index for sparse_som)
+        run: |
+          python -m pip install --only-binary=:all: "${{ matrix.numpy }}" scipy scikit-learn pytest
+          python -m pip install --only-binary=:all: --no-index --find-links wheelhouse --no-deps sparse_som
+      - name: Check the wheel
+        working-directory: /tmp
+        run: python "$GITHUB_WORKSPACE/python/ci/check_wheel.py" --no-compiler
+      - name: Test
+        working-directory: /tmp
+        run: python -W error::SyntaxWarning -m pytest -q -p no:cacheprovider --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
+
+  dist:
+    name: dist (sdist and wheels, not published)
+    needs: [sdist, wheels, clean-install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: List and hash
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
