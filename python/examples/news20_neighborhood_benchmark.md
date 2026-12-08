@@ -109,7 +109,7 @@ Paired wins of the planar `BSom` against `KMeans`, document vote:
 
 ## Run
 
-The benchmark needs the `sparse_som` engine of this repository at the commit of the script or later. The 0.6.2 release on PyPI (tag `0.6.2`, commit `51a766b`) is too old: its `BSom` takes neither `seed` nor `toroidal`, although the development version also reports `0.6.2`. The script checks this and stops with the install command.
+The benchmark needs `sparse_som` 0.7.0 or later. The 0.6.2 release on PyPI (tag `0.6.2`, commit `51a766b`) is too old: its `BSom` takes neither `seed` nor `toroidal`. Before 0.7.0, the development version also reported `0.6.2`, as in the environment above. The script checks this and stops with the install command. To reproduce the results above exactly, install the engine of the commit named there.
 
 1. Check out the commit to test. The results above use script `040f6d1` and engine `054ce4f`.
 2. Install the engine from that checkout, with the dependencies: Python ≥ 3.9, a C++11 compiler (with OpenMP for multithreading), `numpy`, `scipy` and `scikit-learn`. The versions above are the tested ones.

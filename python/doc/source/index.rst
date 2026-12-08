@@ -15,7 +15,10 @@ Python package for the efficient Self-Organizing Map (SOM, Kohonen map)
 implementation of sparse-som, intended for sparse, high-dimensional data
 (e.g. text).
 
-* Install: ``pip install sparse-som`` (`PyPI <https://pypi.org/project/sparse-som/>`_)
+* Install: ``pip install sparse-som`` (`PyPI <https://pypi.org/project/sparse-som/>`_):
+  a binary wheel on Linux x86_64 and aarch64 (glibc 2.28 or later, CPython 3.9 to 3.14),
+  with the OpenMP runtime bundled; elsewhere a build from source, which needs a C++11 compiler
+  (see the `README <https://github.com/yoch/sparse-som/tree/master/python#install>`_)
 * Source code and issue tracker: `GitHub <https://github.com/yoch/sparse-som>`_
 * Paper: `Efficient Implementation of Self-Organizing Map for Sparse Input Data
   <https://doi.org/10.5220/0006499500540063>`_ (IJCCI 2017)
