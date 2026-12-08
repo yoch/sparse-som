@@ -9,7 +9,7 @@ Changes since 0.6.2 (tag `0.6.2`, commit `51a766b`).
 - **Binary wheels for Linux** (#31): x86_64 and aarch64, glibc 2.28 or later (manylinux_2_28), CPython 3.9 to 3.14.
   - They need no compiler: the OpenMP runtime (GCC's libgomp) is bundled.
   - They work with numpy 1.x and 2.x.
-  - Each wheel is tested after a plain `pip install` in containers without a compiler.
+  - Each wheel runs the test suite when it is built. After a plain `pip install` in containers without a compiler, the x86_64 wheels and the oldest and newest aarch64 ones (Python 3.9 and 3.14) run it again.
   - Other platforms build from the source distribution.
 - **macOS** (#3): Apple clang builds with Homebrew's OpenMP runtime (`brew install libomp`). Without it, the package builds without parallelism and warns.
 - **Windows** (#11): MSVC builds, with OpenMP 2.0.

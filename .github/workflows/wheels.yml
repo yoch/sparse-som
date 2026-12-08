@@ -8,7 +8,8 @@ name: wheels
 # release-platforms.yml.
 #
 # Runs on a release tag, by hand on the commit to release, and on pull
-# requests that change the packaging. Nothing is published: the `dist`
+# requests that change the packaging or the package's code. A tag must equal
+# the package's __version__. Nothing is published: the `dist`
 # artifact holds the sdist and the wheels, with their SHA-256 sums.
 on:
   push:
@@ -20,6 +21,7 @@ on:
       - "python/setup.py"
       - "python/MANIFEST.in"
       - "python/ci/**"
+      - "python/sparse_som/**"
   workflow_dispatch:
 
 permissions:
@@ -34,10 +36,22 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Check that the tag is the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(sed -n "s/^__version__ = '\([^']*\)'/\1/p" python/sparse_som/__init__.py)
+          echo "tag ${GITHUB_REF_NAME}, __version__ ${v}"
+          test "${GITHUB_REF_NAME}" = "${v}"
       - name: Build the sdist
         run: |
           python -m pip install --upgrade pip build
           python -m build --sdist --outdir dist python
+      # the sdist uploaded below is the one installed and tested here
+      - name: Install and test the sdist
+        run: |
+          python -m pip install numpy scipy scikit-learn pytest dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          python -W error::SyntaxWarning -m pytest -q -p no:cacheprovider --import-mode=importlib "$GITHUB_WORKSPACE/python/tests.py"
       - uses: actions/upload-artifact@v4
         with:
           name: sdist

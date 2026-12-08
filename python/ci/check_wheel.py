@@ -60,7 +60,9 @@ def ok(msg):
 
 def digest(**env):
     out = subprocess.run([sys.executable, '-c', RUN], env=dict(os.environ, **env),
-                         check=True, capture_output=True, text=True)
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        fail(f'the run with {env} exited with status {out.returncode}:\n{out.stderr}')
     return out.stdout.strip()
 
 
@@ -90,8 +92,9 @@ def main():
 
     if sys.platform.startswith('linux'):
         with open('/proc/self/maps') as f:
-            gomp = sorted({line.split()[-1] for line in f if 'libgomp' in line})
-        libs = os.path.join(os.path.dirname(where), 'sparse_som.libs')
+            gomp = sorted({os.path.realpath(line.split()[-1]) for line in f if 'libgomp' in line})
+        # /proc/self/maps lists resolved paths: resolve the package's too
+        libs = os.path.realpath(os.path.join(os.path.dirname(where), 'sparse_som.libs'))
         if not gomp:
             fail('no libgomp loaded')
         ours = [p for p in gomp if p.startswith(libs + os.sep)]
